@@ -91,6 +91,35 @@ class ApiClient {
     });
   }
 
+  async createBatchClaims(data: { mode: 'SUBMIT' | 'DRAFT'; claims: CreateClaimInput[] }) {
+    return this.request<{ count: number; claims: Claim[] }>('/api/claims/batch', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async extractReceipt(file: File): Promise<ExtractReceiptResponse> {
+    const token = this.getToken();
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const response = await fetch(`${this.baseUrl}/api/receipts/extract`, {
+      method: 'POST',
+      headers,
+      body: formData,
+    });
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ error: 'Extraction failed' }));
+      throw new Error(error.error || `HTTP ${response.status}`);
+    }
+
+    return response.json();
+  }
+
   async updateClaimStatus(id: string, status: string, adminNotes?: string) {
     return this.request<Claim>(`/api/claims/${id}/status`, {
       method: 'PATCH',
@@ -232,8 +261,37 @@ export interface CreateClaimInput {
   remarks?: string;
   amount: number;
   receiptUrl?: string;
+  receiptKey?: string;
   isDraftVault?: boolean;
   windowId?: string;
+  aiExtracted?: boolean;
+  aiConfidence?: Record<string, number> | null;
+  fileHash?: string | null;
+}
+
+export interface ReceiptExtraction {
+  amount: number | null;
+  currency: string;
+  date: string | null;
+  vendor: string | null;
+  category: 'Travel' | 'Food' | 'Stationery' | 'Electronics' | 'Accommodation' | 'Medical' | 'Other';
+  confidence: {
+    amount: number;
+    date: number;
+    vendor: number;
+    category: number;
+  };
+  mocked?: boolean;
+}
+
+export interface ExtractReceiptResponse {
+  extraction: ReceiptExtraction | null;
+  extractionError?: string;
+  fileHash: string;
+  isDuplicate: boolean;
+  receiptKey: string;
+  receiptUrl: string;
+  mimeType: string;
 }
 
 export interface ClaimSummary {

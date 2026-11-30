@@ -7,10 +7,11 @@ import { z } from 'zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { AppShell } from '@/components/shared/AppShell';
-import { api } from '@/lib/api';
+import { api, type ReceiptExtraction } from '@/lib/api';
 import { Button } from '@/components/ui/button';
-import { CATEGORY_CONFIG, formatDate } from '@/lib/utils';
-import { AlertCircle, Upload, CheckCircle } from 'lucide-react';
+import { CATEGORY_CONFIG } from '@/lib/utils';
+import { ReceiptPreview } from '@/components/claims/ReceiptPreview';
+import { AlertCircle, AlertTriangle, CheckCircle, Loader2, Sparkles, Upload } from 'lucide-react';
 
 const claimSchema = z.object({
   expenseDate: z.string().min(1, 'Date is required'),
@@ -23,10 +24,57 @@ const claimSchema = z.object({
 
 type ClaimForm = z.infer<typeof claimSchema>;
 
+const MAX_BYTES = 10 * 1024 * 1024;
+const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'application/pdf']);
+
+function FieldLabel({
+  label,
+  required,
+  autoFilled,
+  needsVerify,
+}: {
+  label: string;
+  required?: boolean;
+  autoFilled?: boolean;
+  needsVerify?: boolean;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2 mb-1">
+      <label className="block text-sm font-medium text-gray-700">
+        {label} {required && '*'}
+      </label>
+      <div className="flex items-center gap-1.5">
+        {autoFilled && !needsVerify && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
+            <Sparkles className="w-2.5 h-2.5" /> Auto-filled
+          </span>
+        )}
+        {needsVerify && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100 text-amber-800 border border-amber-300">
+            Please verify
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function NewClaimPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewMime, setPreviewMime] = useState<string | undefined>(undefined);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const [extracting, setExtracting] = useState(false);
+  const [extractNotice, setExtractNotice] = useState<string | null>(null);
+  const [isDuplicate, setIsDuplicate] = useState(false);
+  const [receiptUrl, setReceiptUrl] = useState<string | undefined>(undefined);
+  const [receiptKey, setReceiptKey] = useState<string | undefined>(undefined);
+  const [fileHash, setFileHash] = useState<string | null>(null);
+  const [extraction, setExtraction] = useState<ReceiptExtraction | null>(null);
   const [success, setSuccess] = useState(false);
 
   const { data: activeWindow } = useQuery({
@@ -42,21 +90,88 @@ export default function NewClaimPage() {
     },
   });
 
+  const handleFile = async (file: File) => {
+    setExtractNotice(null);
+    setIsDuplicate(false);
+    setExtraction(null);
+
+    if (file.size > MAX_BYTES) {
+      setExtractNotice('File exceeds the 10 MB limit. Please choose a smaller file or enter details manually.');
+      return;
+    }
+    if (file.type && !ALLOWED_MIME.has(file.type)) {
+      setExtractNotice('Unsupported file type. Only JPG, PNG, and PDF files are accepted.');
+      return;
+    }
+
+    setSelectedFile(file);
+    setPreviewUrl(URL.createObjectURL(file));
+    setPreviewMime(file.type);
+    setExtracting(true);
+
+    try {
+      const res = await api.extractReceipt(file);
+      setReceiptUrl(res.receiptUrl);
+      setReceiptKey(res.receiptKey);
+      setFileHash(res.fileHash);
+      setIsDuplicate(res.isDuplicate);
+      setPreviewUrl(res.receiptUrl);
+      setPreviewMime(res.mimeType);
+
+      if (res.extraction) {
+        const ex = res.extraction;
+        setExtraction(ex);
+        const mappedCat = ex.category.toUpperCase() as ClaimForm['category'];
+        setValue('category', mappedCat, { shouldValidate: true });
+        if (ex.amount !== null) setValue('amount', ex.amount, { shouldValidate: true });
+        if (ex.date) setValue('expenseDate', ex.date, { shouldValidate: true });
+        if (ex.vendor) setValue('description', ex.vendor, { shouldValidate: true });
+      } else if (res.extractionError) {
+        setExtractNotice(res.extractionError);
+      }
+    } catch (err) {
+      setExtractNotice((err as Error).message || 'Could not read receipt automatically. Please enter details manually.');
+    } finally {
+      setExtracting(false);
+    }
+  };
+
   const { mutate, isPending, error } = useMutation({
-    mutationFn: (data: ClaimForm) => api.createClaim({
-      ...data,
-      amount: Number(data.amount),
-      receiptUrl: uploadedFile ? URL.createObjectURL(uploadedFile) : undefined,
-    }),
+    mutationFn: (data: ClaimForm) =>
+      api.createClaim({
+        ...data,
+        amount: Number(data.amount),
+        receiptUrl,
+        receiptKey,
+        aiExtracted: Boolean(extraction),
+        aiConfidence: extraction ? extraction.confidence : null,
+        fileHash,
+      }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['my-claims'] });
       queryClient.invalidateQueries({ queryKey: ['claims-summary'] });
       setSuccess(true);
-      setTimeout(() => router.push('/dashboard'), 2000);
+      setTimeout(() => router.push('/dashboard'), 1800);
     },
   });
 
   const isDraftMode = watch('isDraftVault');
+
+  const needsVerify = (field: keyof ReceiptExtraction['confidence']) => {
+    if (!extraction) return false;
+    if (field === 'amount' && extraction.amount === null) return true;
+    if (field === 'date' && extraction.date === null) return true;
+    if (field === 'vendor' && extraction.vendor === null) return true;
+    return extraction.confidence[field] < 0.7;
+  };
+
+  const isAutoFilled = (field: keyof ReceiptExtraction['confidence']) => {
+    if (!extraction) return false;
+    if (field === 'amount') return extraction.amount !== null;
+    if (field === 'date') return extraction.date !== null;
+    if (field === 'vendor') return extraction.vendor !== null;
+    return true;
+  };
 
   if (success) {
     return (
@@ -74,13 +189,13 @@ export default function NewClaimPage() {
 
   return (
     <AppShell>
-      <div className="max-w-2xl mx-auto space-y-6 animate-fade-in">
+      <div className="max-w-5xl mx-auto space-y-6 animate-fade-in">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">New Expense Claim</h1>
-          <p className="text-gray-500 mt-1">Fill in your expense details and attach a receipt.</p>
+          <p className="text-gray-500 mt-1">Upload a receipt first — we&apos;ll extract the details for you to verify.</p>
         </div>
 
-        {/* Window Status */}
+        {/* Upload Window Status */}
         {!activeWindow && (
           <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
             <AlertCircle className="w-5 h-5 text-amber-500 mt-0.5 flex-shrink-0" />
@@ -91,131 +206,237 @@ export default function NewClaimPage() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit((d) => mutate(d))} className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-5">
-          {/* Category */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Category *</label>
-            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-              {Object.entries(CATEGORY_CONFIG).map(([value, config]) => (
-                <label key={value}
-                  className={`flex flex-col items-center p-3 rounded-lg border-2 cursor-pointer transition-all text-center ${
-                    watch('category') === value
-                      ? 'border-brand-500 bg-brand-50'
-                      : 'border-gray-200 hover:border-gray-300'
-                  }`}>
-                  <input type="radio" value={value} {...register('category')} className="sr-only" />
-                  <span className="text-xl mb-1">{config.icon}</span>
-                  <span className="text-xs font-medium text-gray-700">{config.label}</span>
-                </label>
-              ))}
-            </div>
-            {errors.category && <p className="text-red-500 text-xs mt-1">{errors.category.message}</p>}
+        {/* TOP: Smart Receipt Upload Dropzone */}
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
+          <div
+            onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+              const f = e.dataTransfer.files?.[0];
+              if (f) handleFile(f);
+            }}
+            onClick={() => document.getElementById('receipt-upload')?.click()}
+            className={`border-2 border-dashed rounded-xl p-6 text-center transition-colors cursor-pointer ${
+              isDragging ? 'border-brand-500 bg-brand-50' : 'border-gray-300 hover:border-brand-400'
+            }`}
+          >
+            {extracting ? (
+              <div className="flex flex-col items-center gap-2 py-2">
+                <Loader2 className="w-8 h-8 text-brand-600 animate-spin" />
+                <p className="text-sm font-semibold text-brand-700">Reading your receipt...</p>
+                <p className="text-xs text-gray-500">Extracting amount, date, vendor, and category</p>
+              </div>
+            ) : (
+              <>
+                <Upload className="w-8 h-8 text-gray-400 mx-auto mb-2" />
+                {selectedFile ? (
+                  <p className="text-sm text-green-700 font-medium">
+                    ✅ {selectedFile.name} — click or drop another file to replace
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-sm font-medium text-gray-700">
+                      Drop your receipt here, or click to browse
+                    </p>
+                    <p className="text-xs text-gray-400 mt-1">JPG, PNG, or PDF up to 10 MB</p>
+                  </>
+                )}
+              </>
+            )}
           </div>
+          <input
+            id="receipt-upload"
+            type="file"
+            accept=".jpg,.jpeg,.png,.pdf"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) handleFile(f);
+            }}
+          />
 
-          {/* Amount + Date */}
-          <div className="grid grid-cols-2 gap-4">
+          {/* Duplicate Receipt Warning */}
+          {isDuplicate && (
+            <div className="mt-3 bg-amber-50 border border-amber-300 rounded-lg p-3 flex items-center gap-2.5 text-amber-800 text-sm">
+              <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+              <span>This receipt looks like it was already added.</span>
+            </div>
+          )}
+
+          {/* Friendly Extraction Error / Fallback Message */}
+          {extractNotice && (
+            <div className="mt-3 bg-red-50 border border-red-200 rounded-lg p-3 flex items-center gap-2.5 text-red-700 text-sm">
+              <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0" />
+              <span>{extractNotice}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Preview + Editable Form */}
+        <div className={`grid gap-6 ${previewUrl ? 'lg:grid-cols-5' : ''}`}>
+          {previewUrl && (
+            <div className="lg:col-span-2 bg-white rounded-xl border border-gray-200 shadow-sm p-4 h-fit">
+              <p className="text-sm font-semibold text-gray-800 mb-3">Receipt Preview</p>
+              <ReceiptPreview url={previewUrl} mimeType={previewMime} fileName={selectedFile?.name} className="h-96" />
+            </div>
+          )}
+
+          <form
+            onSubmit={handleSubmit((d) => mutate(d))}
+            className={`${previewUrl ? 'lg:col-span-3' : ''} bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-5`}
+          >
+            {/* Category */}
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Amount (₹) *</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent"
-                placeholder="0.00"
-                {...register('amount', { valueAsNumber: true })}
+              <FieldLabel
+                label="Category"
+                required
+                autoFilled={isAutoFilled('category')}
+                needsVerify={needsVerify('category')}
               />
-              {errors.amount && <p className="text-red-500 text-xs mt-1">{errors.amount.message}</p>}
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Date of Expense *</label>
-              <input
-                type="date"
-                className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-                {...register('expenseDate')}
-              />
-              {errors.expenseDate && <p className="text-red-500 text-xs mt-1">{errors.expenseDate.message}</p>}
-            </div>
-          </div>
-
-          {/* Description */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Description / Vendor *</label>
-            <input
-              type="text"
-              className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-              placeholder="e.g. Uber to client office, Team lunch at Swiggy..."
-              {...register('description')}
-            />
-            {errors.description && <p className="text-red-500 text-xs mt-1">{errors.description.message}</p>}
-          </div>
-
-          {/* Remarks */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Notes <span className="text-gray-400">(optional)</span></label>
-            <textarea
-              rows={2}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 resize-none"
-              placeholder="Any additional notes..."
-              {...register('remarks')}
-            />
-          </div>
-
-          {/* File Upload */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Receipt / Invoice</label>
-            <div
-              className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center hover:border-brand-400 transition-colors cursor-pointer"
-              onClick={() => document.getElementById('receipt-upload')?.click()}
-            >
-              <Upload className="w-8 h-8 text-gray-400 mx-auto mb-2" />
-              {uploadedFile ? (
-                <p className="text-sm text-green-600 font-medium">✅ {uploadedFile.name}</p>
+              {extracting ? (
+                <div className="h-24 rounded-lg bg-gray-100 animate-pulse" />
               ) : (
-                <>
-                  <p className="text-sm text-gray-600">Click to upload receipt</p>
-                  <p className="text-xs text-gray-400 mt-1">JPG, PNG, PDF up to 10MB</p>
-                </>
+                <div
+                  className={`grid grid-cols-3 sm:grid-cols-4 gap-2 p-1.5 rounded-xl ${
+                    needsVerify('category') ? 'bg-amber-50 ring-1 ring-amber-300' : ''
+                  }`}
+                >
+                  {Object.entries(CATEGORY_CONFIG).map(([value, config]) => (
+                    <label
+                      key={value}
+                      className={`flex flex-col items-center p-3 rounded-lg border-2 cursor-pointer transition-all text-center ${
+                        watch('category') === value
+                          ? 'border-brand-500 bg-brand-50'
+                          : 'border-gray-200 bg-white hover:border-gray-300'
+                      }`}
+                    >
+                      <input type="radio" value={value} {...register('category')} className="sr-only" />
+                      <span className="text-xl mb-1">{config.icon}</span>
+                      <span className="text-xs font-medium text-gray-700">{config.label}</span>
+                    </label>
+                  ))}
+                </div>
               )}
+              {errors.category && <p className="text-red-500 text-xs mt-1">{errors.category.message}</p>}
             </div>
-            <input
-              id="receipt-upload"
-              type="file"
-              accept=".jpg,.jpeg,.png,.pdf"
-              className="hidden"
-              onChange={(e) => setUploadedFile(e.target.files?.[0] || null)}
-            />
-          </div>
 
-          {error && (
-            <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-red-700 text-sm">
-              {(error as Error).message}
+            {/* Amount + Date */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <FieldLabel
+                  label="Amount (₹)"
+                  required
+                  autoFilled={isAutoFilled('amount')}
+                  needsVerify={needsVerify('amount')}
+                />
+                {extracting ? (
+                  <div className="h-10 rounded-lg bg-gray-100 animate-pulse" />
+                ) : (
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    className={`w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 ${
+                      needsVerify('amount') ? 'border-amber-400 bg-amber-50/60' : 'border-gray-300'
+                    }`}
+                    placeholder="0.00"
+                    {...register('amount', { valueAsNumber: true })}
+                  />
+                )}
+                {errors.amount && <p className="text-red-500 text-xs mt-1">{errors.amount.message}</p>}
+              </div>
+
+              <div>
+                <FieldLabel
+                  label="Date of Expense"
+                  required
+                  autoFilled={isAutoFilled('date')}
+                  needsVerify={needsVerify('date')}
+                />
+                {extracting ? (
+                  <div className="h-10 rounded-lg bg-gray-100 animate-pulse" />
+                ) : (
+                  <input
+                    type="date"
+                    className={`w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 ${
+                      needsVerify('date') ? 'border-amber-400 bg-amber-50/60' : 'border-gray-300'
+                    }`}
+                    {...register('expenseDate')}
+                  />
+                )}
+                {errors.expenseDate && <p className="text-red-500 text-xs mt-1">{errors.expenseDate.message}</p>}
+              </div>
             </div>
-          )}
 
-          {/* Action Buttons */}
-          <div className="flex gap-3 pt-2">
-            <Button
-              type="submit"
-              variant="outline"
-              className="flex-1 border-gray-300"
-              onClick={() => setValue('isDraftVault', true)}
-              disabled={isPending}
-            >
-              💾 Save to Vault
-            </Button>
-            <Button
-              type="submit"
-              className="flex-1 gradient-brand text-white"
-              onClick={() => setValue('isDraftVault', false)}
-              disabled={isPending || !activeWindow}
-            >
-              {isPending ? 'Submitting...' : '📤 Submit Claim'}
-            </Button>
-          </div>
-          {!activeWindow && (
-            <p className="text-xs text-center text-gray-400">Submit is disabled — window is currently closed. Use Vault.</p>
-          )}
-        </form>
+            {/* Description / Vendor */}
+            <div>
+              <FieldLabel
+                label="Description / Vendor"
+                required
+                autoFilled={isAutoFilled('vendor')}
+                needsVerify={needsVerify('vendor')}
+              />
+              {extracting ? (
+                <div className="h-10 rounded-lg bg-gray-100 animate-pulse" />
+              ) : (
+                <input
+                  type="text"
+                  className={`w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 ${
+                    needsVerify('vendor') ? 'border-amber-400 bg-amber-50/60' : 'border-gray-300'
+                  }`}
+                  placeholder="e.g. Uber to client office, Team lunch at Swiggy..."
+                  {...register('description')}
+                />
+              )}
+              {errors.description && <p className="text-red-500 text-xs mt-1">{errors.description.message}</p>}
+            </div>
+
+            {/* Remarks */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Notes <span className="text-gray-400">(optional)</span>
+              </label>
+              <textarea
+                rows={2}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 resize-none"
+                placeholder="Any additional notes..."
+                {...register('remarks')}
+              />
+            </div>
+
+            {error && (
+              <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-red-700 text-sm">
+                {(error as Error).message}
+              </div>
+            )}
+
+            {/* Action Buttons */}
+            <div className="flex gap-3 pt-2">
+              <Button
+                type="submit"
+                variant="outline"
+                className="flex-1 border-gray-300"
+                onClick={() => setValue('isDraftVault', true)}
+                disabled={isPending || extracting}
+              >
+                💾 Save to Vault
+              </Button>
+              <Button
+                type="submit"
+                className="flex-1 gradient-brand text-white"
+                onClick={() => setValue('isDraftVault', false)}
+                disabled={isPending || extracting || !activeWindow}
+              >
+                {isPending ? 'Submitting...' : '📤 Submit Claim'}
+              </Button>
+            </div>
+            {!activeWindow && (
+              <p className="text-xs text-center text-gray-400">Submit is disabled — window is currently closed. Use Vault.</p>
+            )}
+          </form>
+        </div>
       </div>
     </AppShell>
   );
