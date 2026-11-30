@@ -18,6 +18,14 @@ const createClaimSchema = z.object({
   receiptKey: z.string().optional(),
   isDraftVault: z.boolean().optional().default(false),
   windowId: z.string().optional(),
+  aiExtracted: z.boolean().optional().default(false),
+  aiConfidence: z.record(z.number().min(0).max(1)).nullable().optional(),
+  fileHash: z.string().nullable().optional(),
+});
+
+const batchClaimsSchema = z.object({
+  mode: z.enum(['SUBMIT', 'DRAFT']),
+  claims: z.array(createClaimSchema).min(1).max(20),
 });
 
 // GET /api/claims - List claims (employee sees own, admin sees all)
@@ -139,9 +147,13 @@ router.post('/', async (req: AuthRequest, res: Response) => {
         remarks: data.remarks,
         amount: data.amount,
         receiptUrl: data.receiptUrl,
+        receiptKey: data.receiptKey,
         status: (data.isDraftVault ? 'DRAFT' : 'SUBMITTED') as 'DRAFT' | 'SUBMITTED',
         isDraftVault: data.isDraftVault ?? false,
         isFlagged,
+        aiExtracted: data.aiExtracted ?? false,
+        aiConfidence: data.aiConfidence ?? null,
+        fileHash: data.fileHash ?? null,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -207,6 +219,9 @@ router.post('/', async (req: AuthRequest, res: Response) => {
         isDraftVault: data.isDraftVault ?? false,
         status: data.isDraftVault ? 'DRAFT' : 'SUBMITTED',
         isFlagged,
+        aiExtracted: data.aiExtracted ?? false,
+        aiConfidence: data.aiConfidence ? (data.aiConfidence as never) : undefined,
+        fileHash: data.fileHash ?? undefined,
       },
       include: {
         employee: { select: { id: true, name: true, email: true } },
@@ -381,6 +396,88 @@ router.post('/transfer-drafts', authenticate, async (req: AuthRequest, res: Resp
     res.json({ transferred: result.count, windowId: activeWindow.id });
   } catch (error) {
     res.status(500).json({ error: 'Failed to transfer drafts' });
+  }
+});
+
+// POST /api/claims/batch - Save up to 20 claims in a single database transaction
+router.post('/batch', async (req: AuthRequest, res: Response) => {
+  try {
+    const { mode, claims } = batchClaimsSchema.parse(req.body);
+    const isDraft = mode === 'DRAFT';
+
+    if (isDemoMode()) {
+      const activeWindow = demoStore.windows.find((w) => w.isActive);
+      if (!isDraft && !activeWindow) {
+        res.status(400).json({ error: 'No active upload window. Save to Draft Vault instead.' });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const created = claims.map((c, idx) => {
+        const limit = demoStore.spendingLimits.find((l) => l.category === c.category);
+        return {
+          id: `claim-${Date.now()}-${idx}`,
+          employeeId: req.user!.id,
+          windowId: isDraft ? null : (activeWindow?.id || null),
+          expenseDate: new Date(c.expenseDate).toISOString(),
+          category: c.category,
+          description: c.description,
+          remarks: c.remarks,
+          amount: c.amount,
+          receiptUrl: c.receiptUrl,
+          receiptKey: c.receiptKey,
+          status: (isDraft ? 'DRAFT' : 'SUBMITTED') as 'DRAFT' | 'SUBMITTED',
+          isDraftVault: isDraft,
+          isFlagged: limit ? c.amount > limit.monthlyLimit : false,
+          aiExtracted: c.aiExtracted ?? false,
+          aiConfidence: c.aiConfidence ?? null,
+          fileHash: c.fileHash ?? null,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+      });
+
+      demoStore.claims.unshift(...created);
+      res.status(201).json({ count: created.length, claims: created });
+      return;
+    }
+
+    const activeWindow = await prisma.uploadWindow.findFirst({ where: { isActive: true } });
+    if (!isDraft && !activeWindow) {
+      res.status(400).json({ error: 'No active upload window. Save to Draft Vault instead.' });
+      return;
+    }
+
+    const created = await prisma.$transaction(
+      claims.map((c) =>
+        prisma.claim.create({
+          data: {
+            employeeId: req.user!.id,
+            windowId: isDraft ? null : activeWindow?.id || null,
+            expenseDate: new Date(c.expenseDate),
+            category: c.category as never,
+            description: c.description,
+            remarks: c.remarks,
+            amount: new Decimal(c.amount),
+            receiptUrl: c.receiptUrl,
+            receiptKey: c.receiptKey,
+            isDraftVault: isDraft,
+            status: isDraft ? 'DRAFT' : 'SUBMITTED',
+            aiExtracted: c.aiExtracted ?? false,
+            aiConfidence: c.aiConfidence ? (c.aiConfidence as never) : undefined,
+            fileHash: c.fileHash ?? undefined,
+          },
+        })
+      )
+    );
+
+    res.status(201).json({ count: created.length, claims: created });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      res.status(400).json({ error: 'Validation failed', details: error.errors });
+      return;
+    }
+    res.status(500).json({ error: 'Failed to save batch claims' });
   }
 });
 

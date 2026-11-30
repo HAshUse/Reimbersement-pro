@@ -32,9 +32,13 @@ export interface DemoClaim {
   remarks?: string;
   amount: number;
   receiptUrl?: string;
+  receiptKey?: string;
   status: 'DRAFT' | 'SUBMITTED' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'PAID';
   isDraftVault: boolean;
   isFlagged: boolean;
+  aiExtracted?: boolean;
+  aiConfidence?: Record<string, number> | null;
+  fileHash?: string | null;
   adminNotes?: string;
   reviewedById?: string;
   reviewedAt?: string;

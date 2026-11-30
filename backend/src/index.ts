@@ -13,6 +13,7 @@ import notificationsRoutes from './routes/notifications';
 import windowsRoutes from './routes/windows';
 import usersRoutes from './routes/users';
 import analyticsRoutes from './routes/analytics';
+import receiptsRoutes from './routes/receipts';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -51,6 +52,7 @@ app.use('/api/notifications', notificationsRoutes);
 app.use('/api/windows', windowsRoutes);
 app.use('/api/users', usersRoutes);
 app.use('/api/analytics', analyticsRoutes);
+app.use('/api/receipts', receiptsRoutes);
 
 // 404 handler
 app.use((_req, res) => {
