@@ -93,15 +93,22 @@ npm run dev
 ### 3. Environment Variables Needed
 
 **Backend `.env`:**
-- `DATABASE_URL` — Neon PostgreSQL connection string
+- `DATABASE_URL` — Neon PostgreSQL connection string (optional if `DEMO_MODE=true`)
 - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` — Google Cloud Console
 - `JWT_SECRET` — Any random secret string
 - `RESEND_API_KEY` — From resend.com (free tier: 3,000 emails/month)
+- `ANTHROPIC_API_KEY` — Anthropic API key for AI receipt extraction (optional when `DEMO_MODE=true`)
+- `RECEIPT_MODEL` — Vision model name (e.g. `claude-sonnet-4-20250514`)
+- `DEMO_MODE` — Set to `true` for in-memory demo store + filename-based mock receipt extraction when no API key is set
 
 **Frontend `.env.local`:**
 - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` — Same Google app
 - `NEXTAUTH_SECRET` — Any random secret string
 - `NEXT_PUBLIC_API_URL` — Backend URL (default: `http://localhost:3001`)
+- `NEXT_PUBLIC_DEMO_MODE` — Set to `true` to enable instant demo login buttons
+
+### Sample Receipts for Testing
+Place your sample receipt files (JPG, PNG, or PDF — e.g. `uber-trip.pdf`, `swiggy-lunch.png`, `hotel-stay.jpg`) in `frontend/public/sample-receipts/`. In `DEMO_MODE=true` without an `ANTHROPIC_API_KEY`, the extractor returns realistic mock values based on the filename (with deliberate low-confidence fields so you can demo the review highlights).
 
 ## Demo Credentials
 The first user to sign in with Google is automatically made **Admin**.

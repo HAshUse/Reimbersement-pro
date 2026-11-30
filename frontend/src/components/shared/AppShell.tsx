@@ -17,6 +17,7 @@ interface NavItem {
 const employeeNav: NavItem[] = [
   { href: '/dashboard', label: 'Dashboard', icon: '🏠' },
   { href: '/claims/new', label: 'New Claim', icon: '➕' },
+  { href: '/claims/batch', label: 'Batch Upload', icon: '🗂️' },
   { href: '/vault', label: 'Draft Vault', icon: '📦' },
 ];
 

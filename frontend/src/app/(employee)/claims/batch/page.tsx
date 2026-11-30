@@ -1,0 +1,640 @@
+'use client';
+
+import { useState, useRef } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'next/navigation';
+import { AppShell } from '@/components/shared/AppShell';
+import { api, type CreateClaimInput, type ReceiptExtraction } from '@/lib/api';
+import { Button } from '@/components/ui/button';
+import { useToast } from '@/components/ui/use-toast';
+import { CATEGORY_CONFIG, formatCurrency } from '@/lib/utils';
+import { ReceiptPreview } from '@/components/claims/ReceiptPreview';
+import {
+  AlertTriangle,
+  FileText,
+  Loader2,
+  RotateCcw,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+
+const MAX_FILES = 20;
+const MAX_BYTES = 10 * 1024 * 1024;
+const CONCURRENCY = 3;
+const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'application/pdf']);
+
+type RowStatus = 'reading' | 'ready' | 'needs_review' | 'failed';
+
+interface BatchRow {
+  id: string;
+  file: File;
+  localUrl: string;
+  receiptUrl?: string;
+  receiptKey?: string;
+  mimeType?: string;
+  fileHash?: string | null;
+  isDuplicate: boolean;
+  status: RowStatus;
+  errorMessage?: string;
+  category: string;
+  amount: string;
+  expenseDate: string;
+  description: string;
+  remarks: string;
+  aiExtracted: boolean;
+  confidence: ReceiptExtraction['confidence'] | null;
+}
+
+function getRowErrors(row: BatchRow): Record<string, string> {
+  const errs: Record<string, string> = {};
+  if (!row.category) errs.category = 'Required';
+  const amt = Number(row.amount);
+  if (!row.amount || !Number.isFinite(amt) || amt <= 0) errs.amount = 'Enter amount > 0';
+  if (!row.expenseDate) errs.expenseDate = 'Required';
+  if (!row.description.trim()) errs.description = 'Required';
+  return errs;
+}
+
+function isLowConf(row: BatchRow, field: keyof ReceiptExtraction['confidence']): boolean {
+  if (!row.aiExtracted || !row.confidence) return false;
+  return row.confidence[field] < 0.7;
+}
+
+export default function BatchUploadPage() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  const [rows, setRows] = useState<BatchRow[]>([]);
+  const [isDragging, setIsDragging] = useState(false);
+  const [previewRow, setPreviewRow] = useState<BatchRow | null>(null);
+  const activeWorkers = useRef(0);
+  const queueRef = useRef<string[]>([]);
+
+  const { data: activeWindow } = useQuery({
+    queryKey: ['active-window'],
+    queryFn: () => api.getActiveWindow(),
+  });
+
+  const processOneRow = async (rowId: string, file: File) => {
+    try {
+      const res = await api.extractReceipt(file);
+      setRows((prev) => {
+        // Also flag duplicates within the current batch
+        const batchDup = prev.some((r) => r.id !== rowId && r.fileHash && r.fileHash === res.fileHash);
+        return prev.map((r) => {
+          if (r.id !== rowId) return r;
+          const ex = res.extraction;
+          if (!ex) {
+            return {
+              ...r,
+              receiptUrl: res.receiptUrl,
+              receiptKey: res.receiptKey,
+              mimeType: res.mimeType,
+              fileHash: res.fileHash,
+              isDuplicate: res.isDuplicate || batchDup,
+              status: 'failed',
+              errorMessage: res.extractionError || 'Extraction failed',
+            };
+          }
+          const hasLowOrMissing =
+            ex.amount === null ||
+            ex.date === null ||
+            ex.vendor === null ||
+            ex.confidence.amount < 0.7 ||
+            ex.confidence.date < 0.7 ||
+            ex.confidence.vendor < 0.7 ||
+            ex.confidence.category < 0.7;
+
+          return {
+            ...r,
+            receiptUrl: res.receiptUrl,
+            receiptKey: res.receiptKey,
+            mimeType: res.mimeType,
+            fileHash: res.fileHash,
+            isDuplicate: res.isDuplicate || batchDup,
+            status: hasLowOrMissing ? 'needs_review' : 'ready',
+            errorMessage: undefined,
+            category: ex.category.toUpperCase(),
+            amount: ex.amount !== null ? String(ex.amount) : '',
+            expenseDate: ex.date || new Date().toISOString().split('T')[0],
+            description: ex.vendor || '',
+            aiExtracted: true,
+            confidence: ex.confidence,
+          };
+        });
+      });
+    } catch (err) {
+      setRows((prev) =>
+        prev.map((r) =>
+          r.id === rowId
+            ? { ...r, status: 'failed', errorMessage: (err as Error).message || 'Failed to read receipt' }
+            : r
+        )
+      );
+    }
+  };
+
+  const pumpQueue = (fileMap: Map<string, File>) => {
+    while (activeWorkers.current < CONCURRENCY && queueRef.current.length > 0) {
+      const nextId = queueRef.current.shift()!;
+      const file = fileMap.get(nextId);
+      if (!file) continue;
+      activeWorkers.current++;
+      processOneRow(nextId, file).finally(() => {
+        activeWorkers.current--;
+        pumpQueue(fileMap);
+      });
+    }
+  };
+
+  const addFiles = (fileList: FileList | File[]) => {
+    const incoming = Array.from(fileList);
+    const availableSlots = MAX_FILES - rows.length;
+    if (availableSlots <= 0) {
+      toast({ title: 'Limit reached', description: `Maximum ${MAX_FILES} receipts per batch.`, variant: 'destructive' });
+      return;
+    }
+
+    const accepted = incoming.slice(0, availableSlots);
+    const fileMap = new Map<string, File>();
+    const newRows: BatchRow[] = [];
+
+    for (const file of accepted) {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const invalidSize = file.size > MAX_BYTES;
+      const invalidType = Boolean(file.type && !ALLOWED_MIME.has(file.type));
+
+      newRows.push({
+        id,
+        file,
+        localUrl: URL.createObjectURL(file),
+        mimeType: file.type,
+        isDuplicate: false,
+        status: invalidSize || invalidType ? 'failed' : 'reading',
+        errorMessage: invalidSize
+          ? 'Exceeds 10 MB limit'
+          : invalidType
+          ? 'Only JPG, PNG, PDF allowed'
+          : undefined,
+        category: 'OTHER',
+        amount: '',
+        expenseDate: new Date().toISOString().split('T')[0],
+        description: file.name.replace(/\.[^.]+$/, ''),
+        remarks: '',
+        aiExtracted: false,
+        confidence: null,
+      });
+
+      if (!invalidSize && !invalidType) {
+        fileMap.set(id, file);
+        queueRef.current.push(id);
+      }
+    }
+
+    setRows((prev) => [...prev, ...newRows]);
+    pumpQueue(fileMap);
+  };
+
+  const retryRow = (row: BatchRow) => {
+    setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, status: 'reading', errorMessage: undefined } : r)));
+    const fileMap = new Map<string, File>([[row.id, row.file]]);
+    queueRef.current.push(row.id);
+    pumpQueue(fileMap);
+  };
+
+  const updateRow = (id: string, patch: Partial<BatchRow>) => {
+    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  };
+
+  const deleteRow = (id: string) => {
+    setRows((prev) => prev.filter((r) => r.id !== id));
+  };
+
+  const { mutate: submitBatch, isPending: isSaving } = useMutation({
+    mutationFn: () => {
+      const mode: 'SUBMIT' | 'DRAFT' = activeWindow ? 'SUBMIT' : 'DRAFT';
+      const payload: CreateClaimInput[] = rows.map((r) => ({
+        expenseDate: r.expenseDate,
+        category: r.category,
+        description: r.description.trim(),
+        remarks: r.remarks.trim() || undefined,
+        amount: Number(r.amount),
+        receiptUrl: r.receiptUrl,
+        receiptKey: r.receiptKey,
+        isDraftVault: mode === 'DRAFT',
+        aiExtracted: r.aiExtracted,
+        aiConfidence: r.confidence,
+        fileHash: r.fileHash ?? null,
+      }));
+      return api.createBatchClaims({ mode, claims: payload });
+    },
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['my-claims'] });
+      queryClient.invalidateQueries({ queryKey: ['vault-drafts'] });
+      queryClient.invalidateQueries({ queryKey: ['claims-summary'] });
+      const target = activeWindow ? '/dashboard' : '/vault';
+      toast({
+        title: activeWindow ? 'Batch submitted!' : 'Saved to Draft Vault!',
+        description: `${res.count} receipt(s) ${activeWindow ? 'submitted for review' : 'saved to your vault'}.`,
+      });
+      router.push(target);
+    },
+    onError: (err) => {
+      toast({ title: 'Batch save failed', description: (err as Error).message, variant: 'destructive' });
+    },
+  });
+
+  const anyReading = rows.some((r) => r.status === 'reading');
+  const needsReviewCount = rows.filter((r) => r.status === 'needs_review').length;
+  const totalAmount = rows.reduce((sum, r) => {
+    const n = Number(r.amount);
+    return sum + (Number.isFinite(n) && n > 0 ? n : 0);
+  }, 0);
+  const hasValidationErrors = rows.some((r) => Object.keys(getRowErrors(r)).length > 0);
+  const canSubmit = rows.length > 0 && !anyReading && !hasValidationErrors && !isSaving;
+
+  const statusChip = (row: BatchRow) => {
+    switch (row.status) {
+      case 'reading':
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700">
+            <Loader2 className="w-3 h-3 animate-spin" /> Reading
+          </span>
+        );
+      case 'ready':
+        return <span className="status-pill status-approved">Ready</span>;
+      case 'needs_review':
+        return <span className="status-pill status-under_review">Needs review</span>;
+      case 'failed':
+        return <span className="status-pill status-rejected">Failed</span>;
+    }
+  };
+
+  return (
+    <AppShell>
+      <div className="max-w-7xl mx-auto space-y-6 animate-fade-in">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Batch Upload</h1>
+          <p className="text-gray-500 mt-1">
+            Drop up to 20 receipts — we&apos;ll extract details 3 at a time so you can review and submit together.
+          </p>
+        </div>
+
+        {/* Multi-file Dropzone */}
+        <div
+          onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragging(false);
+            if (e.dataTransfer.files?.length) addFiles(e.dataTransfer.files);
+          }}
+          onClick={() => document.getElementById('batch-upload')?.click()}
+          className={`bg-white border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition-colors ${
+            isDragging ? 'border-brand-500 bg-brand-50' : 'border-gray-300 hover:border-brand-400'
+          }`}
+        >
+          <Upload className="w-9 h-9 text-gray-400 mx-auto mb-2" />
+          <p className="text-sm font-medium text-gray-700">
+            Drop up to {MAX_FILES} receipts here, or click to select files
+          </p>
+          <p className="text-xs text-gray-400 mt-1">
+            JPG, PNG, PDF up to 10 MB each ({rows.length}/{MAX_FILES} added)
+          </p>
+          <input
+            id="batch-upload"
+            type="file"
+            multiple
+            accept=".jpg,.jpeg,.png,.pdf"
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files?.length) addFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+        </div>
+
+        {/* Summary Bar */}
+        {rows.length > 0 && (
+          <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-6 text-sm">
+              <div>
+                <span className="text-gray-500">Receipts: </span>
+                <span className="font-bold text-gray-900">{rows.length}</span>
+              </div>
+              <div>
+                <span className="text-gray-500">Total Amount: </span>
+                <span className="font-bold text-gray-900">{formatCurrency(totalAmount)}</span>
+              </div>
+              <div>
+                <span className="text-gray-500">Needs Review: </span>
+                <span className={`font-bold ${needsReviewCount > 0 ? 'text-amber-600' : 'text-green-600'}`}>
+                  {needsReviewCount}
+                </span>
+              </div>
+            </div>
+            <div className="text-xs text-gray-500">
+              Window: {activeWindow ? `🟢 Open (${activeWindow.label})` : '🔴 Closed (saves to Draft Vault)'}
+            </div>
+          </div>
+        )}
+
+        {/* Desktop Editable Table */}
+        {rows.length > 0 && (
+          <div className="hidden md:block bg-white rounded-xl border border-gray-200 shadow-sm overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-gray-100 bg-gray-50/70 text-xs font-medium text-gray-500 uppercase">
+                  <th className="px-3 py-3 text-left">Receipt</th>
+                  <th className="px-3 py-3 text-left">Category</th>
+                  <th className="px-3 py-3 text-left">Amount (₹)</th>
+                  <th className="px-3 py-3 text-left">Date</th>
+                  <th className="px-3 py-3 text-left">Vendor</th>
+                  <th className="px-3 py-3 text-left">Notes</th>
+                  <th className="px-3 py-3 text-left">Status</th>
+                  <th className="px-3 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {rows.map((row) => {
+                  const errs = getRowErrors(row);
+                  const isPdf = row.mimeType === 'application/pdf' || row.file.name.toLowerCase().endsWith('.pdf');
+                  return (
+                    <tr key={row.id} className="align-top hover:bg-gray-50/40">
+                      <td className="px-3 py-3">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewRow(row)}
+                          className="w-12 h-12 rounded-lg border border-gray-200 bg-gray-50 flex items-center justify-center overflow-hidden hover:ring-2 hover:ring-brand-400"
+                          title="Click to preview receipt"
+                        >
+                          {isPdf ? (
+                            <FileText className="w-5 h-5 text-red-500" />
+                          ) : (
+                            <img src={row.receiptUrl || row.localUrl} alt="" className="w-full h-full object-cover" />
+                          )}
+                        </button>
+                      </td>
+
+                      <td className="px-3 py-3">
+                        <select
+                          value={row.category}
+                          disabled={row.status === 'reading'}
+                          onChange={(e) => updateRow(row.id, { category: e.target.value })}
+                          className={`border rounded-lg px-2 py-1.5 text-xs ${
+                            isLowConf(row, 'category') ? 'border-amber-400 bg-amber-50' : 'border-gray-300'
+                          }`}
+                        >
+                          {Object.entries(CATEGORY_CONFIG).map(([v, c]) => (
+                            <option key={v} value={v}>
+                              {c.icon} {c.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+
+                      <td className="px-3 py-3">
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          disabled={row.status === 'reading'}
+                          value={row.amount}
+                          onChange={(e) => updateRow(row.id, { amount: e.target.value })}
+                          className={`w-24 border rounded-lg px-2 py-1.5 text-xs ${
+                            errs.amount
+                              ? 'border-red-400 bg-red-50'
+                              : isLowConf(row, 'amount')
+                              ? 'border-amber-400 bg-amber-50'
+                              : 'border-gray-300'
+                          }`}
+                        />
+                        {errs.amount && <p className="text-[11px] text-red-600 mt-0.5">{errs.amount}</p>}
+                      </td>
+
+                      <td className="px-3 py-3">
+                        <input
+                          type="date"
+                          disabled={row.status === 'reading'}
+                          value={row.expenseDate}
+                          onChange={(e) => updateRow(row.id, { expenseDate: e.target.value })}
+                          className={`border rounded-lg px-2 py-1.5 text-xs ${
+                            errs.expenseDate
+                              ? 'border-red-400 bg-red-50'
+                              : isLowConf(row, 'date')
+                              ? 'border-amber-400 bg-amber-50'
+                              : 'border-gray-300'
+                          }`}
+                        />
+                        {errs.expenseDate && <p className="text-[11px] text-red-600 mt-0.5">{errs.expenseDate}</p>}
+                      </td>
+
+                      <td className="px-3 py-3">
+                        <input
+                          type="text"
+                          disabled={row.status === 'reading'}
+                          value={row.description}
+                          onChange={(e) => updateRow(row.id, { description: e.target.value })}
+                          placeholder="Vendor"
+                          className={`w-40 border rounded-lg px-2 py-1.5 text-xs ${
+                            errs.description
+                              ? 'border-red-400 bg-red-50'
+                              : isLowConf(row, 'vendor')
+                              ? 'border-amber-400 bg-amber-50'
+                              : 'border-gray-300'
+                          }`}
+                        />
+                        {errs.description && <p className="text-[11px] text-red-600 mt-0.5">{errs.description}</p>}
+                      </td>
+
+                      <td className="px-3 py-3">
+                        <input
+                          type="text"
+                          disabled={row.status === 'reading'}
+                          value={row.remarks}
+                          onChange={(e) => updateRow(row.id, { remarks: e.target.value })}
+                          placeholder="Optional"
+                          className="w-32 border border-gray-300 rounded-lg px-2 py-1.5 text-xs"
+                        />
+                      </td>
+
+                      <td className="px-3 py-3 space-y-1">
+                        <div>{statusChip(row)}</div>
+                        {row.isDuplicate && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100 text-amber-800">
+                            <AlertTriangle className="w-3 h-3" /> Duplicate
+                          </span>
+                        )}
+                        {row.errorMessage && <p className="text-[11px] text-red-600 max-w-[140px]">{row.errorMessage}</p>}
+                      </td>
+
+                      <td className="px-3 py-3 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          {row.status === 'failed' && (
+                            <button
+                              type="button"
+                              onClick={() => retryRow(row)}
+                              title="Retry extraction"
+                              className="p-1.5 rounded-lg text-brand-600 hover:bg-brand-50"
+                            >
+                              <RotateCcw className="w-4 h-4" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => deleteRow(row.id)}
+                            title="Delete row"
+                            className="p-1.5 rounded-lg text-red-500 hover:bg-red-50"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Mobile Card View (< md) */}
+        {rows.length > 0 && (
+          <div className="md:hidden space-y-4">
+            {rows.map((row) => {
+              const errs = getRowErrors(row);
+              const isPdf = row.mimeType === 'application/pdf' || row.file.name.toLowerCase().endsWith('.pdf');
+              return (
+                <div key={row.id} className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewRow(row)}
+                      className="flex items-center gap-2 text-left"
+                    >
+                      <div className="w-10 h-10 rounded-lg border border-gray-200 bg-gray-50 flex items-center justify-center overflow-hidden">
+                        {isPdf ? (
+                          <FileText className="w-5 h-5 text-red-500" />
+                        ) : (
+                          <img src={row.receiptUrl || row.localUrl} alt="" className="w-full h-full object-cover" />
+                        )}
+                      </div>
+                      <span className="text-xs font-medium text-gray-700 truncate max-w-[140px]">{row.file.name}</span>
+                    </button>
+                    <div className="flex items-center gap-1.5">
+                      {statusChip(row)}
+                      {row.status === 'failed' && (
+                        <button type="button" onClick={() => retryRow(row)} className="p-1.5 text-brand-600">
+                          <RotateCcw className="w-4 h-4" />
+                        </button>
+                      )}
+                      <button type="button" onClick={() => deleteRow(row.id)} className="p-1.5 text-red-500">
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {row.isDuplicate && (
+                    <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5" /> This receipt looks like it was already added.
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[11px] text-gray-500">Category</label>
+                      <select
+                        value={row.category}
+                        onChange={(e) => updateRow(row.id, { category: e.target.value })}
+                        className="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-xs"
+                      >
+                        {Object.entries(CATEGORY_CONFIG).map(([v, c]) => (
+                          <option key={v} value={v}>{c.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-gray-500">Amount (₹)</label>
+                      <input
+                        type="number"
+                        value={row.amount}
+                        onChange={(e) => updateRow(row.id, { amount: e.target.value })}
+                        className={`w-full border rounded-lg px-2 py-1.5 text-xs ${errs.amount ? 'border-red-400' : 'border-gray-300'}`}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-gray-500">Date</label>
+                      <input
+                        type="date"
+                        value={row.expenseDate}
+                        onChange={(e) => updateRow(row.id, { expenseDate: e.target.value })}
+                        className="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-gray-500">Vendor</label>
+                      <input
+                        type="text"
+                        value={row.description}
+                        onChange={(e) => updateRow(row.id, { description: e.target.value })}
+                        className={`w-full border rounded-lg px-2 py-1.5 text-xs ${errs.description ? 'border-red-400' : 'border-gray-300'}`}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Primary Action Bar */}
+        {rows.length > 0 && (
+          <div className="flex items-center justify-end gap-3 pt-2">
+            <Button variant="outline" onClick={() => setRows([])} disabled={isSaving}>
+              Clear all
+            </Button>
+            <Button
+              className="gradient-brand text-white min-w-[200px]"
+              disabled={!canSubmit}
+              onClick={() => submitBatch()}
+            >
+              {isSaving
+                ? 'Saving...'
+                : activeWindow
+                ? `Submit all (${rows.length})`
+                : `Save all to Draft Vault (${rows.length})`}
+            </Button>
+          </div>
+        )}
+
+        {/* Receipt Preview Modal */}
+        {previewRow && (
+          <div
+            className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+            onClick={() => setPreviewRow(null)}
+          >
+            <div
+              className="bg-white rounded-2xl max-w-2xl w-full p-5 space-y-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <p className="font-semibold text-gray-900 truncate">{previewRow.file.name}</p>
+                <button type="button" onClick={() => setPreviewRow(null)} className="p-1 rounded-lg hover:bg-gray-100">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <ReceiptPreview
+                url={previewRow.receiptUrl || previewRow.localUrl}
+                mimeType={previewRow.mimeType}
+                fileName={previewRow.file.name}
+                className="h-[60vh]"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    </AppShell>
+  );
+}
