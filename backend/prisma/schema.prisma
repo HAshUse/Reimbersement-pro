@@ -1,0 +1,170 @@
+// This is your Prisma schema file for ReimbursePro
+// Learn more about it at https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  EMPLOYEE
+  ADMIN
+}
+
+enum ClaimStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  PAID
+}
+
+enum Category {
+  TRAVEL
+  FOOD
+  STATIONERY
+  ELECTRONICS
+  ACCOMMODATION
+  MEDICAL
+  OTHER
+}
+
+enum NotificationType {
+  PAYMENT_CREDITED
+  CLAIM_APPROVED
+  CLAIM_REJECTED
+  WINDOW_OPENING
+  WINDOW_CLOSING
+  SUBMISSION_CONFIRMED
+}
+
+enum RecurrenceType {
+  MANUAL
+  WEEKLY
+  BIWEEKLY
+  MONTHLY
+}
+
+model User {
+  id         String   @id @default(uuid())
+  googleId   String   @unique @map("google_id")
+  name       String
+  email      String   @unique
+  image      String?
+  phone      String?
+  role       Role     @default(EMPLOYEE)
+  department String?
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  claims          Claim[]        @relation("EmployeeClaims")
+  reviewedClaims  Claim[]        @relation("ReviewedClaims")
+  payments        Payment[]      @relation("EmployeePayments")
+  processedPays   Payment[]      @relation("ProcessedPayments")
+  notifications   Notification[]
+  uploadWindows   UploadWindow[] @relation("CreatedWindows")
+  spendingLimits  SpendingLimit[]
+
+  @@map("users")
+}
+
+model UploadWindow {
+  id             String         @id @default(uuid())
+  label          String
+  startDate      DateTime       @map("start_date")
+  endDate        DateTime       @map("end_date")
+  isActive       Boolean        @default(false) @map("is_active")
+  recurrenceType RecurrenceType @default(MANUAL) @map("recurrence_type")
+  createdById    String         @map("created_by")
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  // Relations
+  createdBy User    @relation("CreatedWindows", fields: [createdById], references: [id])
+  claims    Claim[]
+  payments  Payment[]
+
+  @@map("upload_windows")
+}
+
+model Claim {
+  id           String      @id @default(uuid())
+  employeeId   String      @map("employee_id")
+  windowId     String?     @map("window_id")
+  expenseDate  DateTime    @map("expense_date")
+  category     Category
+  description  String
+  remarks      String?
+  amount       Decimal     @db.Decimal(10, 2)
+  receiptUrl   String?     @map("receipt_url")
+  receiptKey   String?     @map("receipt_key") // R2 storage key
+  status       ClaimStatus @default(DRAFT)
+  isDraftVault Boolean     @default(false) @map("is_draft_vault")
+  isFlagged    Boolean     @default(false) @map("is_flagged")
+  adminNotes   String?     @map("admin_notes")
+  reviewedById String?     @map("reviewed_by")
+  reviewedAt   DateTime?   @map("reviewed_at")
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
+
+  // Relations
+  employee   User          @relation("EmployeeClaims", fields: [employeeId], references: [id])
+  window     UploadWindow? @relation(fields: [windowId], references: [id])
+  reviewedBy User?         @relation("ReviewedClaims", fields: [reviewedById], references: [id])
+
+  @@map("claims")
+}
+
+model Payment {
+  id                String       @id @default(uuid())
+  windowId          String       @map("window_id")
+  employeeId        String       @map("employee_id")
+  totalAmount       Decimal      @db.Decimal(10, 2) @map("total_amount")
+  categoryBreakdown Json         @map("category_breakdown")
+  paidAt            DateTime?    @map("paid_at")
+  paidById          String?      @map("paid_by")
+  paymentRef        String?      @map("payment_ref")
+  notificationSent  Boolean      @default(false) @map("notification_sent")
+  createdAt         DateTime     @default(now()) @map("created_at")
+
+  // Relations
+  window   UploadWindow @relation(fields: [windowId], references: [id])
+  employee User         @relation("EmployeePayments", fields: [employeeId], references: [id])
+  paidBy   User?        @relation("ProcessedPayments", fields: [paidById], references: [id])
+
+  @@map("payments")
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String           @map("user_id")
+  type      NotificationType
+  title     String
+  message   String
+  isRead    Boolean          @default(false) @map("is_read")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  // Relations
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("notifications")
+}
+
+model SpendingLimit {
+  id           String   @id @default(uuid())
+  category     Category
+  monthlyLimit Decimal  @db.Decimal(10, 2) @map("monthly_limit")
+  setById      String   @map("set_by")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  // Relations
+  setBy User @relation(fields: [setById], references: [id])
+
+  @@map("spending_limits")
+}
