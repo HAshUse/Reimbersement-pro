@@ -13,7 +13,7 @@ export function formatCurrency(amount: number | string): string {
     currency: 'INR',
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
-  }).format(num);
+  }).format(Number.isFinite(num) ? num : 0);
 }
 
 export function formatDate(date: string | Date): string {
@@ -37,21 +37,33 @@ export function getWindowCountdown(endDate: string): string {
   return `${days}d ${hours % 24}h remaining`;
 }
 
-export const STATUS_CONFIG: Record<string, { label: string; color: string; icon: string }> = {
-  DRAFT:        { label: 'Draft',       color: 'status-draft',        icon: '📝' },
-  SUBMITTED:    { label: 'Submitted',   color: 'status-submitted',    icon: '📤' },
-  UNDER_REVIEW: { label: 'Under Review',color: 'status-under_review', icon: '🔍' },
-  APPROVED:     { label: 'Approved',    color: 'status-approved',     icon: '✅' },
-  REJECTED:     { label: 'Rejected',    color: 'status-rejected',     icon: '❌' },
-  PAID:         { label: 'Paid',        color: 'status-paid',         icon: '💸' },
+export const STATUS_CONFIG: Record<string, { label: string; color: string }> = {
+  DRAFT:        { label: 'Draft',        color: 'status-draft' },
+  SUBMITTED:    { label: 'Submitted',    color: 'status-submitted' },
+  UNDER_REVIEW: { label: 'Under Review', color: 'status-under_review' },
+  APPROVED:     { label: 'Approved',     color: 'status-approved' },
+  REJECTED:     { label: 'Rejected',     color: 'status-rejected' },
+  PAID:         { label: 'Paid',         color: 'status-paid' },
 };
 
-export const CATEGORY_CONFIG: Record<string, { label: string; icon: string; color: string }> = {
-  TRAVEL:        { label: 'Travel',       icon: '✈️',  color: 'text-blue-600 bg-blue-50' },
-  FOOD:          { label: 'Food',         icon: '🍽️',  color: 'text-orange-600 bg-orange-50' },
-  STATIONERY:    { label: 'Stationery',   icon: '📎',  color: 'text-gray-600 bg-gray-50' },
-  ELECTRONICS:   { label: 'Electronics',  icon: '💻',  color: 'text-purple-600 bg-purple-50' },
-  ACCOMMODATION: { label: 'Accommodation',icon: '🏨',  color: 'text-teal-600 bg-teal-50' },
-  MEDICAL:       { label: 'Medical',      icon: '🏥',  color: 'text-red-600 bg-red-50' },
-  OTHER:         { label: 'Other',        icon: '📦',  color: 'text-gray-600 bg-gray-50' },
+export const CATEGORY_CONFIG: Record<string, { label: string; color: string }> = {
+  TRAVEL:        { label: 'Travel',        color: 'text-blue-700 bg-blue-50 border-blue-200' },
+  FOOD:          { label: 'Food',          color: 'text-orange-700 bg-orange-50 border-orange-200' },
+  STATIONERY:    { label: 'Stationery',    color: 'text-slate-700 bg-slate-100 border-slate-200' },
+  ELECTRONICS:   { label: 'Electronics',   color: 'text-indigo-700 bg-indigo-50 border-indigo-200' },
+  ACCOMMODATION: { label: 'Accommodation', color: 'text-teal-700 bg-teal-50 border-teal-200' },
+  MEDICAL:       { label: 'Medical',       color: 'text-rose-700 bg-rose-50 border-rose-200' },
+  OTHER:         { label: 'Other',         color: 'text-slate-700 bg-slate-50 border-slate-200' },
 };
+
+export function downloadCsv(filename: string, headers: string[], rows: Array<Array<string | number>>) {
+  const escape = (v: string | number) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csv = [headers.map(escape).join(','), ...rows.map((r) => r.map(escape).join(','))].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}

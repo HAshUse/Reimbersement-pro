@@ -129,7 +129,8 @@ router.post('/', async (req: AuthRequest, res: Response) => {
     const data = createClaimSchema.parse(req.body);
 
     if (isDemoMode()) {
-      const activeWindow = demoStore.windows.find((w) => w.isActive);
+      const now = new Date();
+      const activeWindow = demoStore.windows.find((w) => w.isActive && new Date(w.endDate) >= now);
       if (!data.isDraftVault && !activeWindow) {
         res.status(400).json({ error: 'No active upload window. Save as draft instead.' });
         return;
@@ -167,14 +168,17 @@ router.post('/', async (req: AuthRequest, res: Response) => {
     }
 
     // Check if upload window is open when submitting (not for drafts)
+    let activeWindowId: string | null = null;
     if (!data.isDraftVault) {
       const activeWindow = await prisma.uploadWindow.findFirst({
-        where: { isActive: true },
+        where: { isActive: true, endDate: { gte: new Date() } },
+        orderBy: { startDate: 'desc' },
       });
       if (!activeWindow) {
         res.status(400).json({ error: 'No active upload window. Save as draft instead.' });
         return;
       }
+      activeWindowId = activeWindow.id;
     }
 
     // Check spending limits and flag if over limit
@@ -208,7 +212,7 @@ router.post('/', async (req: AuthRequest, res: Response) => {
     const claim = await prisma.claim.create({
       data: {
         employeeId: req.user!.id,
-        windowId: data.windowId || null,
+        windowId: data.isDraftVault ? null : (data.windowId || activeWindowId),
         expenseDate: new Date(data.expenseDate),
         category: data.category as never,
         description: data.description,
@@ -255,6 +259,10 @@ router.patch('/:id/status', requireAdmin, async (req: AuthRequest, res: Response
         res.status(404).json({ error: 'Claim not found' });
         return;
       }
+      if (status === 'APPROVED' && claim.isFlagged && !String(adminNotes || '').trim()) {
+        res.status(400).json({ error: 'Admin note is required before approving an over-limit flagged claim.' });
+        return;
+      }
       claim.status = status;
       claim.adminNotes = adminNotes;
       claim.reviewedById = req.user!.id;
@@ -266,7 +274,7 @@ router.patch('/:id/status', requireAdmin, async (req: AuthRequest, res: Response
           id: `notif-${Date.now()}`,
           userId: claim.employeeId,
           type: status === 'APPROVED' ? 'CLAIM_APPROVED' : 'CLAIM_REJECTED',
-          title: status === 'APPROVED' ? 'Claim Approved ✅' : 'Claim Rejected ❌',
+          title: status === 'APPROVED' ? 'Claim Approved' : 'Claim Rejected',
           message: status === 'APPROVED'
             ? `Your ${claim.category} claim of ₹${claim.amount} has been approved.`
             : `Your ${claim.category} claim of ₹${claim.amount} was rejected.`,
@@ -275,6 +283,16 @@ router.patch('/:id/status', requireAdmin, async (req: AuthRequest, res: Response
         });
       }
       res.json(claim);
+      return;
+    }
+
+    const existing = await prisma.claim.findUnique({ where: { id }, select: { isFlagged: true } });
+    if (!existing) {
+      res.status(404).json({ error: 'Claim not found' });
+      return;
+    }
+    if (status === 'APPROVED' && existing.isFlagged && !String(adminNotes || '').trim()) {
+      res.status(400).json({ error: 'Admin note is required before approving an over-limit flagged claim.' });
       return;
     }
 
@@ -325,28 +343,36 @@ router.post('/bulk-approve', requireAdmin, async (req: AuthRequest, res: Respons
 
     if (isDemoMode()) {
       let count = 0;
+      let skippedFlagged = 0;
       for (const claim of demoStore.claims) {
         if (claimIds.includes(claim.id) && claim.status === 'SUBMITTED') {
+          if (claim.isFlagged) {
+            skippedFlagged++;
+            continue;
+          }
           claim.status = 'APPROVED';
           claim.reviewedById = req.user!.id;
           claim.reviewedAt = new Date().toISOString();
           count++;
         }
       }
-      res.json({ message: `${count} claims approved` });
+      res.json({ message: `${count} claims approved`, approved: count, skippedFlagged });
       return;
     }
 
-    await prisma.claim.updateMany({
-      where: { id: { in: claimIds }, status: 'SUBMITTED' },
+    const result = await prisma.claim.updateMany({
+      where: { id: { in: claimIds }, status: 'SUBMITTED', isFlagged: false },
       data: {
         status: 'APPROVED',
         reviewedById: req.user!.id,
         reviewedAt: new Date(),
       },
     });
+    const skippedFlagged = await prisma.claim.count({
+      where: { id: { in: claimIds }, status: 'SUBMITTED', isFlagged: true },
+    });
 
-    res.json({ message: `${claimIds.length} claims approved` });
+    res.json({ message: `${result.count} claims approved`, approved: result.count, skippedFlagged });
   } catch (error) {
     res.status(500).json({ error: 'Failed to bulk approve claims' });
   }
@@ -356,7 +382,8 @@ router.post('/bulk-approve', requireAdmin, async (req: AuthRequest, res: Respons
 router.post('/transfer-drafts', authenticate, async (req: AuthRequest, res: Response) => {
   try {
     if (isDemoMode()) {
-      const activeWindow = demoStore.windows.find((w) => w.isActive);
+      const now = new Date();
+      const activeWindow = demoStore.windows.find((w) => w.isActive && new Date(w.endDate) >= now);
       if (!activeWindow) {
         res.status(400).json({ error: 'No active window to transfer drafts to' });
         return;
@@ -374,7 +401,10 @@ router.post('/transfer-drafts', authenticate, async (req: AuthRequest, res: Resp
       res.json({ transferred: count, windowId: activeWindow.id });
       return;
     }
-    const activeWindow = await prisma.uploadWindow.findFirst({ where: { isActive: true } });
+    const activeWindow = await prisma.uploadWindow.findFirst({
+      where: { isActive: true, endDate: { gte: new Date() } },
+      orderBy: { startDate: 'desc' },
+    });
     if (!activeWindow) {
       res.status(400).json({ error: 'No active window to transfer drafts to' });
       return;
@@ -406,7 +436,8 @@ router.post('/batch', async (req: AuthRequest, res: Response) => {
     const isDraft = mode === 'DRAFT';
 
     if (isDemoMode()) {
-      const activeWindow = demoStore.windows.find((w) => w.isActive);
+      const now = new Date();
+      const activeWindow = demoStore.windows.find((w) => w.isActive && new Date(w.endDate) >= now);
       if (!isDraft && !activeWindow) {
         res.status(400).json({ error: 'No active upload window. Save to Draft Vault instead.' });
         return;
@@ -442,15 +473,27 @@ router.post('/batch', async (req: AuthRequest, res: Response) => {
       return;
     }
 
-    const activeWindow = await prisma.uploadWindow.findFirst({ where: { isActive: true } });
+    const activeWindow = await prisma.uploadWindow.findFirst({
+      where: { isActive: true, endDate: { gte: new Date() } },
+      orderBy: { startDate: 'desc' },
+    });
     if (!isDraft && !activeWindow) {
       res.status(400).json({ error: 'No active upload window. Save to Draft Vault instead.' });
       return;
     }
 
+    const limits = await prisma.spendingLimit.findMany({ orderBy: { createdAt: 'desc' } });
+    const limitByCategory = new Map<string, number>();
+    for (const l of limits) {
+      if (!limitByCategory.has(l.category)) {
+        limitByCategory.set(l.category, Number(l.monthlyLimit));
+      }
+    }
+
     const created = await prisma.$transaction(
-      claims.map((c) =>
-        prisma.claim.create({
+      claims.map((c) => {
+        const cap = limitByCategory.get(c.category);
+        return prisma.claim.create({
           data: {
             employeeId: req.user!.id,
             windowId: isDraft ? null : activeWindow?.id || null,
@@ -462,13 +505,14 @@ router.post('/batch', async (req: AuthRequest, res: Response) => {
             receiptUrl: c.receiptUrl,
             receiptKey: c.receiptKey,
             isDraftVault: isDraft,
+            isFlagged: cap !== undefined ? c.amount > cap : false,
             status: isDraft ? 'DRAFT' : 'SUBMITTED',
             aiExtracted: c.aiExtracted ?? false,
             aiConfidence: c.aiConfidence ? (c.aiConfidence as never) : undefined,
             fileHash: c.fileHash ?? undefined,
           },
-        })
-      )
+        });
+      })
     );
 
     res.status(201).json({ count: created.length, claims: created });
@@ -478,6 +522,96 @@ router.post('/batch', async (req: AuthRequest, res: Response) => {
       return;
     }
     res.status(500).json({ error: 'Failed to save batch claims' });
+  }
+});
+
+// PATCH /api/claims/:id - Employee: edit own DRAFT claim
+router.patch('/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    const patchSchema = createClaimSchema.partial();
+    const data = patchSchema.parse(req.body);
+
+    if (isDemoMode()) {
+      const claim = demoStore.claims.find((c) => c.id === req.params.id && c.employeeId === req.user!.id);
+      if (!claim) {
+        res.status(404).json({ error: 'Draft claim not found' });
+        return;
+      }
+      if (claim.status !== 'DRAFT') {
+        res.status(400).json({ error: 'Only draft claims can be edited' });
+        return;
+      }
+      if (data.expenseDate) claim.expenseDate = new Date(data.expenseDate).toISOString();
+      if (data.category) claim.category = data.category;
+      if (data.description) claim.description = data.description;
+      if (data.remarks !== undefined) claim.remarks = data.remarks;
+      if (data.amount !== undefined) claim.amount = data.amount;
+      claim.updatedAt = new Date().toISOString();
+      res.json(claim);
+      return;
+    }
+
+    const existing = await prisma.claim.findUnique({ where: { id: req.params.id } });
+    if (!existing || existing.employeeId !== req.user!.id) {
+      res.status(404).json({ error: 'Draft claim not found' });
+      return;
+    }
+    if (existing.status !== 'DRAFT') {
+      res.status(400).json({ error: 'Only draft claims can be edited' });
+      return;
+    }
+
+    const updated = await prisma.claim.update({
+      where: { id: req.params.id },
+      data: {
+        ...(data.expenseDate && { expenseDate: new Date(data.expenseDate) }),
+        ...(data.category && { category: data.category as never }),
+        ...(data.description && { description: data.description }),
+        ...(data.remarks !== undefined && { remarks: data.remarks }),
+        ...(data.amount !== undefined && { amount: new Decimal(data.amount) }),
+      },
+    });
+    res.json(updated);
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      res.status(400).json({ error: 'Validation failed', details: error.errors });
+      return;
+    }
+    res.status(500).json({ error: 'Failed to update draft' });
+  }
+});
+
+// DELETE /api/claims/:id - Employee: delete own DRAFT claim
+router.delete('/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    if (isDemoMode()) {
+      const idx = demoStore.claims.findIndex((c) => c.id === req.params.id && c.employeeId === req.user!.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Draft claim not found' });
+        return;
+      }
+      if (demoStore.claims[idx].status !== 'DRAFT') {
+        res.status(400).json({ error: 'Only draft claims can be deleted' });
+        return;
+      }
+      demoStore.claims.splice(idx, 1);
+      res.json({ deleted: true });
+      return;
+    }
+
+    const existing = await prisma.claim.findUnique({ where: { id: req.params.id } });
+    if (!existing || existing.employeeId !== req.user!.id) {
+      res.status(404).json({ error: 'Draft claim not found' });
+      return;
+    }
+    if (existing.status !== 'DRAFT') {
+      res.status(400).json({ error: 'Only draft claims can be deleted' });
+      return;
+    }
+    await prisma.claim.delete({ where: { id: req.params.id } });
+    res.json({ deleted: true });
+  } catch {
+    res.status(500).json({ error: 'Failed to delete draft' });
   }
 });
 

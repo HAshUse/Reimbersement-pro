@@ -44,8 +44,8 @@ export default function NotificationsPage() {
             <p className="p-8 text-center text-gray-400">Loading notifications...</p>
           ) : !data?.notifications.length ? (
             <div className="p-12 text-center">
-              <p className="text-4xl mb-2">🔔</p>
-              <p className="text-gray-500 font-medium">No notifications yet</p>
+              <Bell className="w-10 h-10 text-slate-300 mx-auto mb-2" aria-hidden="true" />
+              <p className="text-slate-600 font-medium">No notifications yet</p>
             </div>
           ) : (
             data.notifications.map((n) => (

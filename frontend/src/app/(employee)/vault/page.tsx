@@ -1,16 +1,22 @@
 'use client';
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { AppShell } from '@/components/shared/AppShell';
-import { api } from '@/lib/api';
-import { formatCurrency, formatDate, CATEGORY_CONFIG } from '@/lib/utils';
-import { Button } from '@/components/ui/button';
-import { Archive, Zap } from 'lucide-react';
 import { useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
+import { Archive, Check, Pencil, Plus, Trash2, X, Zap } from 'lucide-react';
+import { AppShell } from '@/components/shared/AppShell';
+import { CategoryBadge } from '@/components/shared/Badges';
+import { api, type Claim } from '@/lib/api';
+import { CATEGORY_CONFIG, formatCurrency, formatDate } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+import { useToast } from '@/components/ui/use-toast';
 
 export default function VaultPage() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [transferred, setTransferred] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState({ description: '', amount: '', category: '' });
 
   const { data: drafts, isLoading } = useQuery({
     queryKey: ['vault-drafts'],
@@ -22,79 +28,183 @@ export default function VaultPage() {
     queryFn: () => api.getActiveWindow(),
   });
 
-  const { mutate: transfer, isPending } = useMutation({
+  const { mutate: transfer, isPending: isTransferring } = useMutation({
     mutationFn: () => api.transferDrafts(),
-    onSuccess: (data: any) => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['vault-drafts'] });
       queryClient.invalidateQueries({ queryKey: ['my-claims'] });
       setTransferred(true);
+      toast({ title: 'Drafts transferred', description: 'Your drafts have been submitted to the active window.' });
     },
   });
+
+  const { mutate: saveEdit, isPending: isSavingEdit } = useMutation({
+    mutationFn: ({ id, data }: { id: string; data: { description: string; amount: number; category: string } }) =>
+      api.updateDraft(id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['vault-drafts'] });
+      setEditingId(null);
+      toast({ title: 'Draft updated' });
+    },
+  });
+
+  const { mutate: removeDraft } = useMutation({
+    mutationFn: (id: string) => api.deleteDraft(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['vault-drafts'] });
+      toast({ title: 'Draft removed' });
+    },
+  });
+
+  const startEdit = (claim: Claim) => {
+    setEditingId(claim.id);
+    setEditForm({
+      description: claim.description,
+      amount: String(claim.amount),
+      category: claim.category,
+    });
+  };
 
   return (
     <AppShell>
       <div className="max-w-3xl mx-auto space-y-6 animate-fade-in">
-        <div className="flex items-start justify-between">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-              <Archive className="w-6 h-6 text-brand-600" />
+            <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2 tracking-tight">
+              <Archive className="w-6 h-6 text-blue-600" aria-hidden="true" />
               Draft Vault
             </h1>
-            <p className="text-gray-500 mt-1">Save receipts anytime — they'll auto-transfer when the upload window opens.</p>
+            <p className="text-sm text-slate-500 mt-1">
+              Save receipts anytime — review, edit, or confirm when an upload window opens.
+            </p>
           </div>
           {activeWindow && drafts && drafts.length > 0 && !transferred && (
             <Button
               onClick={() => transfer()}
-              className="gradient-brand text-white"
-              disabled={isPending}
+              className="gradient-brand text-white min-h-[44px]"
+              disabled={isTransferring}
             >
-              <Zap className="w-4 h-4 mr-2" />
-              {isPending ? 'Transferring...' : `Transfer All (${drafts.length})`}
+              <Zap className="w-4 h-4 mr-2" aria-hidden="true" />
+              {isTransferring ? 'Submitting...' : `Confirm & Submit All (${drafts.length})`}
             </Button>
           )}
         </div>
 
         {transferred && (
-          <div className="bg-green-50 border border-green-200 rounded-xl p-4 text-green-700 text-sm font-medium">
-            ✅ Drafts transferred to active submission! Go to your dashboard to review and confirm.
+          <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 text-emerald-800 text-sm font-medium">
+            Drafts submitted to the active window. View their status on your Dashboard.
           </div>
         )}
 
-        {activeWindow && (
-          <div className="window-open rounded-xl p-4 text-sm">
-            🟢 Upload window is <strong>open</strong> until {formatDate(activeWindow.endDate)} —
-            you can transfer your drafts to the active submission now.
+        {activeWindow && drafts && drafts.length > 0 && (
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-900">
+            <span className="font-semibold">Review before submitting:</span> Upload window{' '}
+            <strong>{activeWindow.label}</strong> is open until {formatDate(activeWindow.endDate)}. Edit or delete any draft below before confirming.
           </div>
         )}
 
         {isLoading ? (
-          <div className="text-center py-16 text-gray-400">Loading vault...</div>
+          <div className="text-center py-16 text-slate-400">Loading vault...</div>
         ) : !drafts || drafts.length === 0 ? (
-          <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-12 text-center">
-            <p className="text-5xl mb-3">📦</p>
-            <p className="font-medium text-gray-500">Your vault is empty</p>
-            <p className="text-sm text-gray-400 mt-1">Save receipts here anytime — the upload window doesn't need to be open.</p>
-            <Button className="mt-4 gradient-brand text-white" onClick={() => window.location.href='/claims/new'}>
-              Add First Receipt
-            </Button>
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-12 text-center">
+            <Archive className="w-10 h-10 text-slate-300 mx-auto mb-3" aria-hidden="true" />
+            <p className="font-medium text-slate-700">Your Draft Vault is empty</p>
+            <p className="text-sm text-slate-400 mt-1">Save receipts here anytime — even when the upload window is closed.</p>
+            <Link href="/claims/new" className="inline-block mt-4">
+              <Button className="gradient-brand text-white min-h-[44px]">
+                <Plus className="w-4 h-4 mr-1.5" aria-hidden="true" />
+                Add First Receipt
+              </Button>
+            </Link>
           </div>
         ) : (
           <div className="space-y-3">
             {drafts.map((claim) => {
-              const cat = CATEGORY_CONFIG[claim.category];
+              const isEditing = editingId === claim.id;
               return (
-                <div key={claim.id} className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 flex items-center gap-4">
-                  <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${cat?.color}`}>
-                    <span className="text-lg">{cat?.icon}</span>
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="font-medium text-gray-900 truncate">{claim.description}</p>
-                    <p className="text-sm text-gray-500">{cat?.label} · {formatDate(claim.expenseDate)}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-bold text-gray-900">{formatCurrency(claim.amount)}</p>
-                    <span className="text-xs text-gray-400 bg-gray-100 px-2 py-0.5 rounded-full">Draft</span>
-                  </div>
+                <div key={claim.id} className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+                  {isEditing ? (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <select
+                          value={editForm.category}
+                          onChange={(e) => setEditForm((f) => ({ ...f, category: e.target.value }))}
+                          className="border border-slate-300 rounded-lg px-2.5 py-2 text-sm"
+                        >
+                          {Object.entries(CATEGORY_CONFIG).map(([v, c]) => (
+                            <option key={v} value={v}>{c.label}</option>
+                          ))}
+                        </select>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editForm.amount}
+                          onChange={(e) => setEditForm((f) => ({ ...f, amount: e.target.value }))}
+                          className="border border-slate-300 rounded-lg px-2.5 py-2 text-sm tabular-nums"
+                        />
+                        <input
+                          type="text"
+                          value={editForm.description}
+                          onChange={(e) => setEditForm((f) => ({ ...f, description: e.target.value }))}
+                          className="border border-slate-300 rounded-lg px-2.5 py-2 text-sm"
+                        />
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <Button size="sm" variant="outline" onClick={() => setEditingId(null)}>
+                          <X className="w-4 h-4 mr-1" /> Cancel
+                        </Button>
+                        <Button
+                          size="sm"
+                          className="gradient-brand text-white"
+                          disabled={isSavingEdit || !(Number(editForm.amount) > 0) || !editForm.description.trim()}
+                          onClick={() =>
+                            saveEdit({
+                              id: claim.id,
+                              data: {
+                                category: editForm.category,
+                                amount: Number(editForm.amount),
+                                description: editForm.description.trim(),
+                              },
+                            })
+                          }
+                        >
+                          <Check className="w-4 h-4 mr-1" /> Save
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-4">
+                      <CategoryBadge category={claim.category} />
+                      <div className="flex-1 min-w-[180px]">
+                        <p className="font-medium text-slate-900 truncate">{claim.description}</p>
+                        <p className="text-xs text-slate-500 tabular-nums">{formatDate(claim.expenseDate)}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-bold text-slate-900 tabular-nums">{formatCurrency(claim.amount)}</p>
+                        <span className="text-[11px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">Draft</span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          title="Edit draft"
+                          aria-label="Edit draft"
+                          onClick={() => startEdit(claim)}
+                          className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 min-w-[40px] min-h-[40px] flex items-center justify-center"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Delete draft"
+                          aria-label="Delete draft"
+                          onClick={() => removeDraft(claim.id)}
+                          className="p-2 rounded-lg text-red-600 hover:bg-red-50 min-w-[40px] min-h-[40px] flex items-center justify-center"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

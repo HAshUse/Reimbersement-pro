@@ -7,12 +7,17 @@ import { authenticate, requireAdmin, AuthRequest } from '../middleware/auth';
 const router = Router();
 router.use(authenticate);
 
-const windowSchema = z.object({
-  label: z.string().min(1),
-  startDate: z.string(),
-  endDate: z.string(),
-  recurrenceType: z.enum(['MANUAL', 'WEEKLY', 'BIWEEKLY', 'MONTHLY']).default('MANUAL'),
-});
+const windowSchema = z
+  .object({
+    label: z.string().min(1),
+    startDate: z.string(),
+    endDate: z.string(),
+    recurrenceType: z.enum(['MANUAL', 'WEEKLY', 'BIWEEKLY', 'MONTHLY']).default('MANUAL'),
+  })
+  .refine((d) => new Date(d.endDate) >= new Date(d.startDate), {
+    message: 'End date must be on or after start date',
+    path: ['endDate'],
+  });
 
 // GET /api/windows - Get all upload windows
 router.get('/', async (_req: AuthRequest, res: Response) => {
@@ -38,13 +43,14 @@ router.get('/', async (_req: AuthRequest, res: Response) => {
 // GET /api/windows/active - Get the currently active upload window
 router.get('/active', async (_req, res: Response) => {
   try {
+    const now = new Date();
     if (isDemoMode()) {
-      const active = demoStore.windows.find((w) => w.isActive);
+      const active = demoStore.windows.find((w) => w.isActive && new Date(w.endDate) >= now);
       res.json(active || null);
       return;
     }
     const window = await prisma.uploadWindow.findFirst({
-      where: { isActive: true },
+      where: { isActive: true, endDate: { gte: now } },
       orderBy: { startDate: 'desc' },
     });
 

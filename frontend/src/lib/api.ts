@@ -1,4 +1,6 @@
 // API client for communicating with the Express backend
+import { compressReceiptImage } from './image-compress';
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 class ApiClient {
@@ -56,13 +58,6 @@ class ApiClient {
   }
 
   // Auth
-  async googleAuth(params: { googleId: string; email: string; name: string; image?: string }) {
-    return this.request<{ user: User; accessToken: string; refreshToken: string }>('/api/auth/google', {
-      method: 'POST',
-      body: JSON.stringify(params),
-    });
-  }
-
   async demoLogin(role: 'EMPLOYEE' | 'ADMIN') {
     return this.request<{ user: User; accessToken: string; refreshToken: string }>('/api/auth/demo', {
       method: 'POST',
@@ -99,9 +94,10 @@ class ApiClient {
   }
 
   async extractReceipt(file: File): Promise<ExtractReceiptResponse> {
+    const compressed = await compressReceiptImage(file);
     const token = this.getToken();
     const formData = new FormData();
-    formData.append('file', file);
+    formData.append('file', compressed);
 
     const headers: Record<string, string> = {};
     if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -120,6 +116,13 @@ class ApiClient {
     return response.json();
   }
 
+  async extractReceiptFromDrive(url: string): Promise<ExtractReceiptResponse> {
+    return this.request<ExtractReceiptResponse>('/api/receipts/extract-drive', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    });
+  }
+
   async updateClaimStatus(id: string, status: string, adminNotes?: string) {
     return this.request<Claim>(`/api/claims/${id}/status`, {
       method: 'PATCH',
@@ -128,7 +131,7 @@ class ApiClient {
   }
 
   async bulkApproveClaims(claimIds: string[]) {
-    return this.request('/api/claims/bulk-approve', {
+    return this.request<{ message: string; approved?: number; skippedFlagged?: number }>('/api/claims/bulk-approve', {
       method: 'POST',
       body: JSON.stringify({ claimIds }),
     });
@@ -136,6 +139,29 @@ class ApiClient {
 
   async transferDrafts() {
     return this.request('/api/claims/transfer-drafts', { method: 'POST' });
+  }
+
+  async updateDraft(id: string, data: Partial<CreateClaimInput>) {
+    return this.request<Claim>(`/api/claims/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteDraft(id: string) {
+    return this.request<{ deleted: boolean }>(`/api/claims/${id}`, { method: 'DELETE' });
+  }
+
+  // Spending Limits (admin)
+  async getSpendingLimits() {
+    return this.request<Array<{ category: string; monthlyLimit: number }>>('/api/limits');
+  }
+
+  async updateSpendingLimit(category: string, monthlyLimit: number) {
+    return this.request<{ category: string; monthlyLimit: number }>('/api/limits', {
+      method: 'PUT',
+      body: JSON.stringify({ category, monthlyLimit }),
+    });
   }
 
   // Windows
@@ -233,6 +259,7 @@ export interface User {
   department?: string;
   phone?: string;
   isActive?: boolean;
+  createdAt?: string;
 }
 
 export interface Claim {

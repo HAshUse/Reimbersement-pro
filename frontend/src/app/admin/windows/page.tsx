@@ -132,30 +132,30 @@ export default function WindowsPage() {
               </select>
             </div>
             <Button type="submit" className="w-full gradient-brand text-white" disabled={isPending}>
-              {isPending ? 'Opening...' : '🟢 Open Upload Window'}
+              {isPending ? 'Opening...' : 'Open Upload Window'}
             </Button>
           </form>
         </div>
 
         {/* History */}
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm">
-          <div className="p-5 border-b border-gray-100">
-            <h2 className="font-semibold text-gray-900">Window History</h2>
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
+          <div className="p-5 border-b border-slate-100">
+            <h2 className="font-semibold text-slate-900">Window History</h2>
           </div>
-          <div className="divide-y divide-gray-50">
+          <div className="divide-y divide-slate-100">
             {!windows || windows.length === 0 ? (
-              <p className="text-center text-gray-400 py-8">No windows created yet</p>
+              <p className="text-center text-slate-400 py-8">No windows created yet</p>
             ) : (
               windows.map((w) => (
                 <div key={w.id} className="px-5 py-4 flex items-center justify-between">
                   <div>
-                    <p className="font-medium text-gray-900 text-sm">{w.label}</p>
-                    <p className="text-xs text-gray-500 mt-0.5">
-                      {formatDate(w.startDate)} → {formatDate(w.endDate)} · {w.recurrenceType}
+                    <p className="font-medium text-slate-900 text-sm">{w.label}</p>
+                    <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                      {formatDate(w.startDate)} — {formatDate(w.endDate)} · {w.recurrenceType}
                     </p>
                   </div>
                   <span className={`status-pill ${w.isActive ? 'status-approved' : 'status-draft'}`}>
-                    {w.isActive ? '🟢 Active' : '⚫ Closed'}
+                    {w.isActive ? 'Active' : 'Closed'}
                   </span>
                 </div>
               ))

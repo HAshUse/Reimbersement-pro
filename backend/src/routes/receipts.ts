@@ -1,13 +1,16 @@
 import { Router, Response, Request } from 'express';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
+import { z } from 'zod';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import prisma from '../lib/prisma';
 import { demoStore, isDemoMode } from '../lib/demoStore';
 import {
   MAX_RECEIPT_BYTES,
   computeFileHash,
+  createS3PresignedGetUrl,
   detectReceiptMime,
+  isCloudStorageConfigured,
   readLocalReceiptFile,
   saveReceiptFile,
   verifySignedReceiptUrl,
@@ -30,6 +33,77 @@ const extractLimiter = rateLimit({
   message: { error: 'Extraction rate limit reached (30 per 10 minutes). Please enter details manually or try later.' },
 });
 
+const driveSchema = z.object({
+  url: z.string().url(),
+});
+
+function extractDriveFileId(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (!['drive.google.com', 'docs.google.com'].includes(parsed.hostname)) return null;
+    const pathMatch = parsed.pathname.match(/\/d\/([a-zA-Z0-9_-]{10,100})/);
+    const id = pathMatch?.[1] || parsed.searchParams.get('id');
+    return id && /^[a-zA-Z0-9_-]{10,100}$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+async function processReceiptBuffer(params: {
+  req: AuthRequest;
+  res: Response;
+  buffer: Buffer;
+  originalName: string;
+  invalidTypeMessage?: string;
+}): Promise<void> {
+  const { req, res, buffer, originalName, invalidTypeMessage } = params;
+
+  const mimeType = detectReceiptMime(buffer);
+  if (!mimeType) {
+    res.status(400).json({
+      error: invalidTypeMessage || 'Unsupported or corrupt file. Only valid JPG, PNG, and PDF files are accepted.',
+    });
+    return;
+  }
+
+  const fileHash = computeFileHash(buffer);
+  const userId = req.user!.id;
+
+  let isDuplicate = false;
+  if (isDemoMode()) {
+    isDuplicate = demoStore.claims.some((c) => c.employeeId === userId && c.fileHash === fileHash);
+  } else {
+    const existing = await prisma.claim.findFirst({
+      where: { employeeId: userId, fileHash },
+      select: { id: true },
+    });
+    isDuplicate = Boolean(existing);
+  }
+
+  const baseUrl = `${req.protocol}://${req.get('host')}`;
+  const { receiptKey, receiptUrl } = await saveReceiptFile({
+    buffer,
+    mimeType,
+    userId,
+    baseUrl,
+  });
+
+  try {
+    const extraction = await extractReceipt({ buffer, mimeType, fileName: originalName });
+    res.json({ extraction, fileHash, isDuplicate, receiptKey, receiptUrl, mimeType });
+  } catch {
+    res.json({
+      extraction: null,
+      extractionError: 'Could not read receipt automatically. Please enter details manually.',
+      fileHash,
+      isDuplicate,
+      receiptKey,
+      receiptUrl,
+      mimeType,
+    });
+  }
+}
+
 // GET /api/receipts/file/:key - Serve receipt only via short-lived HMAC-signed URL
 router.get('/file/:key', (req: Request, res: Response) => {
   const { key } = req.params;
@@ -38,6 +112,11 @@ router.get('/file/:key', (req: Request, res: Response) => {
 
   if (!verifySignedReceiptUrl(key, expires, sig)) {
     res.status(403).json({ error: 'Invalid or expired receipt link' });
+    return;
+  }
+
+  if (isCloudStorageConfigured()) {
+    res.redirect(302, createS3PresignedGetUrl(key));
     return;
   }
 
@@ -77,67 +156,59 @@ router.post(
         res.status(400).json({ error: 'No receipt file uploaded.' });
         return;
       }
-
-      // Validate file type by magic bytes (not extension or client MIME)
-      const mimeType = detectReceiptMime(req.file.buffer);
-      if (!mimeType) {
-        res.status(400).json({ error: 'Unsupported or corrupt file. Only valid JPG, PNG, and PDF files are accepted.' });
-        return;
-      }
-
-      const fileHash = computeFileHash(req.file.buffer);
-      const userId = req.user!.id;
-
-      // Check for duplicate receipt hash for this user (claims + drafts)
-      let isDuplicate = false;
-      if (isDemoMode()) {
-        isDuplicate = demoStore.claims.some((c) => c.employeeId === userId && c.fileHash === fileHash);
-      } else {
-        const existing = await prisma.claim.findFirst({
-          where: { employeeId: userId, fileHash },
-          select: { id: true },
-        });
-        isDuplicate = Boolean(existing);
-      }
-
-      const baseUrl = `${req.protocol}://${req.get('host')}`;
-      const { receiptKey, receiptUrl } = await saveReceiptFile({
+      await processReceiptBuffer({
+        req,
+        res,
         buffer: req.file.buffer,
-        mimeType,
-        userId,
-        baseUrl,
+        originalName: req.file.originalname,
       });
-
-      try {
-        const extraction = await extractReceipt({
-          buffer: req.file.buffer,
-          mimeType,
-          fileName: req.file.originalname,
-        });
-        res.json({
-          extraction,
-          fileHash,
-          isDuplicate,
-          receiptKey,
-          receiptUrl,
-          mimeType,
-        });
-      } catch {
-        // Never block manual entry if extraction fails or times out
-        res.json({
-          extraction: null,
-          extractionError: 'Could not read receipt automatically. Please enter details manually.',
-          fileHash,
-          isDuplicate,
-          receiptKey,
-          receiptUrl,
-          mimeType,
-        });
-      }
     } catch {
       res.status(500).json({ error: 'Failed to process receipt.' });
     }
   }
 );
+
+// POST /api/receipts/extract-drive - Download a shared Google Drive receipt and run extraction
+router.post('/extract-drive', authenticate, extractLimiter, async (req: AuthRequest, res: Response) => {
+  try {
+    const { url } = driveSchema.parse(req.body);
+    const fileId = extractDriveFileId(url);
+    if (!fileId) {
+      res.status(400).json({ error: 'Please paste a valid Google Drive file link.' });
+      return;
+    }
+
+    const downloadUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`;
+    const driveRes = await fetch(downloadUrl, { signal: AbortSignal.timeout(15000) });
+    if (!driveRes.ok) {
+      res.status(400).json({ error: 'Could not download from Google Drive. Make sure the file is shared as "Anyone with the link".' });
+      return;
+    }
+
+    const arrayBuf = await driveRes.arrayBuffer();
+    if (arrayBuf.byteLength > MAX_RECEIPT_BYTES) {
+      res.status(400).json({ error: 'Drive file exceeds the 10 MB limit.' });
+      return;
+    }
+
+    const disposition = driveRes.headers.get('content-disposition') || '';
+    const nameMatch = disposition.match(/filename="?([^";]+)"?/i);
+    const originalName = nameMatch?.[1] || `drive-${fileId}`;
+
+    await processReceiptBuffer({
+      req,
+      res,
+      buffer: Buffer.from(arrayBuf),
+      originalName,
+      invalidTypeMessage: 'Could not read a valid JPG, PNG, or PDF from that Drive link. Ensure sharing is set to "Anyone with the link".',
+    });
+  } catch (err) {
+    if (err instanceof z.ZodError) {
+      res.status(400).json({ error: 'Please paste a valid URL.' });
+      return;
+    }
+    res.status(500).json({ error: 'Failed to import receipt from Google Drive.' });
+  }
+});
 
 export default router;

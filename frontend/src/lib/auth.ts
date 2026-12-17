@@ -4,6 +4,7 @@ import Credentials from 'next-auth/providers/credentials';
 import { api } from '@/lib/api';
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
+  trustHost: true,
   providers: [
     Google({
       clientId: process.env.GOOGLE_CLIENT_ID!,
@@ -35,24 +36,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     }),
   ],
   callbacks: {
-    async signIn({ account, profile }) {
-      if (account?.provider === 'google' && profile) {
-        try {
-          const { accessToken } = await api.googleAuth({
-            googleId: profile.sub!,
-            email: profile.email!,
-            name: profile.name!,
-            image: profile.picture,
-          });
-          api.setToken(accessToken);
-          return true;
-        } catch (error) {
-          console.error('Backend auth failed:', error);
-          return false;
-        }
-      }
-      return true;
-    },
     async session({ session, token }) {
       if (session.user && token) {
         (session.user as any).id = token.sub;
@@ -68,15 +51,25 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       }
       if (account?.provider === 'google' && profile) {
         try {
-          const { user: apiUser, accessToken } = await api.googleAuth({
-            googleId: profile.sub!,
-            email: profile.email!,
-            name: profile.name!,
-            image: profile.picture,
+          const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+          const res = await fetch(`${apiUrl}/api/auth/google`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-internal-auth': process.env.INTERNAL_AUTH_SECRET || 'reimbursepro-dev-internal-secret',
+            },
+            body: JSON.stringify({
+              googleId: profile.sub!,
+              email: profile.email!,
+              name: profile.name!,
+              image: profile.picture,
+            }),
           });
-          token.role = apiUser.role;
-          token.accessToken = accessToken;
-          api.setToken(accessToken);
+          if (res.ok) {
+            const { user: apiUser, accessToken } = await res.json();
+            token.role = apiUser.role;
+            token.accessToken = accessToken;
+          }
         } catch {}
       }
       return token;

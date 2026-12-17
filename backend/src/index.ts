@@ -3,8 +3,11 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
+import path from 'path';
 
 dotenv.config();
+// Also load Neon CLI's root .env.local for Object Storage / DB vars without overwriting backend/.env
+dotenv.config({ path: path.resolve(process.cwd(), '../.env.local') });
 
 import authRoutes from './routes/auth';
 import claimsRoutes from './routes/claims';
@@ -14,6 +17,7 @@ import windowsRoutes from './routes/windows';
 import usersRoutes from './routes/users';
 import analyticsRoutes from './routes/analytics';
 import receiptsRoutes from './routes/receipts';
+import limitsRoutes from './routes/limits';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -53,6 +57,7 @@ app.use('/api/windows', windowsRoutes);
 app.use('/api/users', usersRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/receipts', receiptsRoutes);
+app.use('/api/limits', limitsRoutes);
 
 // 404 handler
 app.use((_req, res) => {

@@ -1,0 +1,10 @@
+node_modules/
+.neon
+.env
+.env.*
+!.env.example
+dist/
+.next/
+uploads/
+*.tsbuildinfo
+next-env.d.ts

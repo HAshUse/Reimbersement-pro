@@ -1,11 +1,11 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { config } from './config';
 
 export const MAX_RECEIPT_BYTES = 10 * 1024 * 1024; // 10 MB
 
 const UPLOAD_DIR = path.resolve(process.cwd(), 'uploads');
-const SIGNING_SECRET = process.env.JWT_SECRET || 'reimbursepro-signing-secret';
 const SIGNED_URL_TTL_MS = 60 * 60 * 1000; // 1 hour
 
 export type SupportedMime = 'image/jpeg' | 'image/png' | 'application/pdf';
@@ -16,16 +16,59 @@ const MIME_TO_EXT: Record<SupportedMime, string> = {
   'application/pdf': '.pdf',
 };
 
+interface S3Config {
+  endpointUrl: string;
+  region: string;
+  bucket: string;
+  accessKey: string;
+  secretKey: string;
+}
+
+function getS3Config(): S3Config | null {
+  // Prefer Neon Object Storage (AWS_* vars from `neon env pull` / root .env.local)
+  if (
+    process.env.AWS_ENDPOINT_URL_S3 &&
+    process.env.AWS_ACCESS_KEY_ID &&
+    process.env.AWS_SECRET_ACCESS_KEY
+  ) {
+    return {
+      endpointUrl: process.env.AWS_ENDPOINT_URL_S3.replace(/\/+$/, ''),
+      region: process.env.AWS_REGION || 'us-east-1',
+      bucket: process.env.S3_BUCKET_NAME || 'reimbursepro-receipts',
+      accessKey: process.env.AWS_ACCESS_KEY_ID,
+      secretKey: process.env.AWS_SECRET_ACCESS_KEY,
+    };
+  }
+  // Fallback to Cloudflare R2 if configured
+  if (
+    process.env.R2_ACCOUNT_ID &&
+    process.env.R2_ACCESS_KEY_ID &&
+    process.env.R2_SECRET_ACCESS_KEY &&
+    process.env.R2_BUCKET_NAME
+  ) {
+    return {
+      endpointUrl: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+      region: 'auto',
+      bucket: process.env.R2_BUCKET_NAME,
+      accessKey: process.env.R2_ACCESS_KEY_ID,
+      secretKey: process.env.R2_SECRET_ACCESS_KEY,
+    };
+  }
+  return null;
+}
+
+export function isCloudStorageConfigured(): boolean {
+  return getS3Config() !== null;
+}
+
 /**
  * Detect receipt file type from magic bytes rather than trusting filename/Content-Type.
  */
 export function detectReceiptMime(buffer: Buffer): SupportedMime | null {
   if (buffer.length < 5) return null;
-  // JPEG: FF D8 FF
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
     return 'image/jpeg';
   }
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
   if (
     buffer.length >= 8 &&
     buffer[0] === 0x89 &&
@@ -39,7 +82,6 @@ export function detectReceiptMime(buffer: Buffer): SupportedMime | null {
   ) {
     return 'image/png';
   }
-  // PDF: %PDF-
   if (buffer.subarray(0, 5).toString('ascii') === '%PDF-') {
     return 'application/pdf';
   }
@@ -52,7 +94,7 @@ export function computeFileHash(buffer: Buffer): string {
 
 function signKey(key: string, expires: number): string {
   return crypto
-    .createHmac('sha256', SIGNING_SECRET)
+    .createHmac('sha256', config.jwtSecret)
     .update(`${key}:${expires}`)
     .digest('hex');
 }
@@ -72,51 +114,75 @@ export function verifySignedReceiptUrl(key: string, expiresStr: string, sig: str
   return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(sig));
 }
 
-function isR2Configured(): boolean {
-  return Boolean(
-    process.env.R2_ACCOUNT_ID &&
-    process.env.R2_ACCESS_KEY_ID &&
-    process.env.R2_SECRET_ACCESS_KEY &&
-    process.env.R2_BUCKET_NAME
-  );
+function sigV4SigningKey(secretKey: string, dateStamp: string, region: string): Buffer {
+  const hmac = (k: Buffer | string, d: string) => crypto.createHmac('sha256', k).update(d).digest();
+  return hmac(hmac(hmac(hmac(`AWS4${secretKey}`, dateStamp), region), 's3'), 'aws4_request');
 }
 
-// Minimal AWS SigV4 presigned/direct PUT for Cloudflare R2 without adding heavy SDK deps
-async function uploadToR2(key: string, buffer: Buffer, mimeType: SupportedMime): Promise<void> {
-  const accountId = process.env.R2_ACCOUNT_ID!;
-  const bucket = process.env.R2_BUCKET_NAME!;
-  const accessKey = process.env.R2_ACCESS_KEY_ID!;
-  const secretKey = process.env.R2_SECRET_ACCESS_KEY!;
+/**
+ * Generate a 1-hour AWS SigV4 path-style presigned GET URL for Neon Object Storage or R2.
+ */
+export function createS3PresignedGetUrl(key: string): string {
+  const s3 = getS3Config();
+  if (!s3) throw new Error('Cloud object storage not configured');
 
-  const host = `${accountId}.r2.cloudflarestorage.com`;
+  const parsed = new URL(s3.endpointUrl);
+  const host = parsed.host;
+  const basePath = parsed.pathname.replace(/\/+$/, '');
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+  const dateStamp = amzDate.slice(0, 8);
+  const scope = `${dateStamp}/${s3.region}/s3/aws4_request`;
+  const canonicalUri = `${basePath}/${s3.bucket}/${encodeURIComponent(key)}`;
+
+  const queryParams = new URLSearchParams({
+    'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
+    'X-Amz-Credential': `${s3.accessKey}/${scope}`,
+    'X-Amz-Date': amzDate,
+    'X-Amz-Expires': '3600',
+    'X-Amz-SignedHeaders': 'host',
+  });
+  queryParams.sort();
+
+  const canonicalRequest = `GET\n${canonicalUri}\n${queryParams.toString()}\nhost:${host}\n\nhost\nUNSIGNED-PAYLOAD`;
+  const stringToSign = `AWS4-HMAC-SHA256\n${amzDate}\n${scope}\n${crypto.createHash('sha256').update(canonicalRequest).digest('hex')}`;
+  const signingKey = sigV4SigningKey(s3.secretKey, dateStamp, s3.region);
+  const signature = crypto.createHmac('sha256', signingKey).update(stringToSign).digest('hex');
+
+  queryParams.set('X-Amz-Signature', signature);
+  return `${parsed.protocol}//${host}${canonicalUri}?${queryParams.toString()}`;
+}
+
+async function uploadToS3(s3: S3Config, key: string, buffer: Buffer, mimeType: SupportedMime): Promise<void> {
+  const parsed = new URL(s3.endpointUrl);
+  const host = parsed.host;
+  const basePath = parsed.pathname.replace(/\/+$/, '');
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
   const dateStamp = amzDate.slice(0, 8);
   const payloadHash = crypto.createHash('sha256').update(buffer).digest('hex');
-  const canonicalUri = `/${bucket}/${key}`;
+  const canonicalUri = `${basePath}/${s3.bucket}/${encodeURIComponent(key)}`;
   const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`;
   const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
   const canonicalRequest = `PUT\n${canonicalUri}\n\n${canonicalHeaders}\n${signedHeaders}\n${payloadHash}`;
-  const scope = `${dateStamp}/auto/s3/aws4_request`;
+  const scope = `${dateStamp}/${s3.region}/s3/aws4_request`;
   const stringToSign = `AWS4-HMAC-SHA256\n${amzDate}\n${scope}\n${crypto.createHash('sha256').update(canonicalRequest).digest('hex')}`;
-
-  const hmac = (k: Buffer | string, d: string) => crypto.createHmac('sha256', k).update(d).digest();
-  const signingKey = hmac(hmac(hmac(hmac(`AWS4${secretKey}`, dateStamp), 'auto'), 's3'), 'aws4_request');
+  const signingKey = sigV4SigningKey(s3.secretKey, dateStamp, s3.region);
   const signature = crypto.createHmac('sha256', signingKey).update(stringToSign).digest('hex');
 
-  const res = await fetch(`https://${host}${canonicalUri}`, {
+  const res = await fetch(`${parsed.protocol}//${host}${canonicalUri}`, {
     method: 'PUT',
     headers: {
       Host: host,
       'Content-Type': mimeType,
       'x-amz-date': amzDate,
       'x-amz-content-sha256': payloadHash,
-      Authorization: `AWS4-HMAC-SHA256 Credential=${accessKey}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
+      Authorization: `AWS4-HMAC-SHA256 Credential=${s3.accessKey}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
     },
     body: new Uint8Array(buffer),
   });
   if (!res.ok) {
-    throw new Error(`R2 upload failed with status ${res.status}`);
+    throw new Error(`Object storage upload failed with status ${res.status}`);
   }
 }
 
@@ -130,14 +196,14 @@ export async function saveReceiptFile(params: {
   const safeUser = params.userId.replace(/[^a-zA-Z0-9_-]/g, '');
   const key = `${safeUser}_${crypto.randomUUID()}${ext}`;
 
-  if (isR2Configured()) {
-    await uploadToR2(key, params.buffer, params.mimeType);
+  const s3 = getS3Config();
+  if (s3) {
+    await uploadToS3(s3, key, params.buffer, params.mimeType);
   } else {
     fs.mkdirSync(UPLOAD_DIR, { recursive: true });
     fs.writeFileSync(path.join(UPLOAD_DIR, key), params.buffer);
   }
 
-  // Always return a short-lived signed URL through the API so files are never exposed directly
   return {
     receiptKey: key,
     receiptUrl: createSignedReceiptUrl(key, params.baseUrl),
@@ -145,7 +211,6 @@ export async function saveReceiptFile(params: {
 }
 
 export function readLocalReceiptFile(key: string): { buffer: Buffer; mimeType: SupportedMime } | null {
-  // Prevent directory traversal
   const basename = path.basename(key);
   if (basename !== key) return null;
   const fullPath = path.join(UPLOAD_DIR, basename);

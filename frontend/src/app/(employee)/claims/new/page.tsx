@@ -11,7 +11,7 @@ import { api, type ReceiptExtraction } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { CATEGORY_CONFIG } from '@/lib/utils';
 import { ReceiptPreview } from '@/components/claims/ReceiptPreview';
-import { AlertCircle, AlertTriangle, CheckCircle, Loader2, Sparkles, Upload } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle, Link2, Loader2, Sparkles, Upload } from 'lucide-react';
 
 const claimSchema = z.object({
   expenseDate: z.string().min(1, 'Date is required'),
@@ -75,6 +75,7 @@ export default function NewClaimPage() {
   const [receiptKey, setReceiptKey] = useState<string | undefined>(undefined);
   const [fileHash, setFileHash] = useState<string | null>(null);
   const [extraction, setExtraction] = useState<ReceiptExtraction | null>(null);
+  const [driveUrl, setDriveUrl] = useState('');
   const [success, setSuccess] = useState(false);
 
   const { data: activeWindow } = useQuery({
@@ -131,6 +132,40 @@ export default function NewClaimPage() {
       }
     } catch (err) {
       setExtractNotice((err as Error).message || 'Could not read receipt automatically. Please enter details manually.');
+    } finally {
+      setExtracting(false);
+    }
+  };
+
+  const handleDriveImport = async () => {
+    if (!driveUrl.trim()) return;
+    setExtractNotice(null);
+    setIsDuplicate(false);
+    setExtraction(null);
+    setExtracting(true);
+
+    try {
+      const res = await api.extractReceiptFromDrive(driveUrl.trim());
+      setSelectedFile(null);
+      setReceiptUrl(res.receiptUrl);
+      setReceiptKey(res.receiptKey);
+      setFileHash(res.fileHash);
+      setIsDuplicate(res.isDuplicate);
+      setPreviewUrl(res.receiptUrl);
+      setPreviewMime(res.mimeType);
+
+      if (res.extraction) {
+        const ex = res.extraction;
+        setExtraction(ex);
+        setValue('category', ex.category.toUpperCase() as ClaimForm['category'], { shouldValidate: true });
+        if (ex.amount !== null) setValue('amount', ex.amount, { shouldValidate: true });
+        if (ex.date) setValue('expenseDate', ex.date, { shouldValidate: true });
+        if (ex.vendor) setValue('description', ex.vendor, { shouldValidate: true });
+      } else if (res.extractionError) {
+        setExtractNotice(res.extractionError);
+      }
+    } catch (err) {
+      setExtractNotice((err as Error).message || 'Could not import receipt from Google Drive.');
     } finally {
       setExtracting(false);
     }
@@ -257,6 +292,30 @@ export default function NewClaimPage() {
             }}
           />
 
+          {/* Or import from Google Drive */}
+          <div className="mt-4 pt-4 border-t border-slate-100 flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1">
+              <Link2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+              <input
+                type="url"
+                value={driveUrl}
+                disabled={extracting}
+                onChange={(e) => setDriveUrl(e.target.value)}
+                placeholder="Or paste a Google Drive share link (Anyone with the link)..."
+                className="w-full border border-slate-300 rounded-lg pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={extracting || !driveUrl.trim()}
+              onClick={handleDriveImport}
+              className="min-h-[38px]"
+            >
+              Import from Drive
+            </Button>
+          </div>
+
           {/* Duplicate Receipt Warning */}
           {isDuplicate && (
             <div className="mt-3 bg-amber-50 border border-amber-300 rounded-lg p-3 flex items-center gap-2.5 text-amber-800 text-sm">
@@ -313,8 +372,7 @@ export default function NewClaimPage() {
                       }`}
                     >
                       <input type="radio" value={value} {...register('category')} className="sr-only" />
-                      <span className="text-xl mb-1">{config.icon}</span>
-                      <span className="text-xs font-medium text-gray-700">{config.label}</span>
+                      <span className="text-xs font-medium text-slate-700">{config.label}</span>
                     </label>
                   ))}
                 </div>

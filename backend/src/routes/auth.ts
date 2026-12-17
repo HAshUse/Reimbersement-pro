@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
 import { demoStore, isDemoMode } from '../lib/demoStore';
+import { config, timingSafeEqualStr } from '../lib/config';
 import { AuthRequest, authenticate } from '../middleware/auth';
 
 const router = Router();
@@ -14,9 +15,15 @@ const googleAuthSchema = z.object({
   image: z.string().optional(),
 });
 
-// POST /api/auth/google - Authenticate with Google OAuth token
+// POST /api/auth/google - Authenticate with Google OAuth (server-to-server from NextAuth only)
 router.post('/google', async (req, res: Response) => {
   try {
+    const internalHeader = String(req.headers['x-internal-auth'] || '');
+    if (!timingSafeEqualStr(internalHeader, config.internalAuthSecret)) {
+      res.status(401).json({ error: 'Unauthorized auth exchange' });
+      return;
+    }
+
     const { googleId, email, name, image } = googleAuthSchema.parse(req.body);
 
     // Find or create user
@@ -39,13 +46,13 @@ router.post('/google', async (req, res: Response) => {
     // Generate JWT tokens
     const accessToken = jwt.sign(
       { id: user.id, email: user.email, role: user.role, name: user.name },
-      process.env.JWT_SECRET || 'secret',
+      config.jwtSecret,
       { expiresIn: '8h' }
     );
 
     const refreshToken = jwt.sign(
       { id: user.id },
-      process.env.JWT_REFRESH_SECRET || 'refresh-secret',
+      config.jwtRefreshSecret,
       { expiresIn: '7d' }
     );
 
@@ -84,13 +91,13 @@ router.post('/demo', async (req, res: Response) => {
 
   const accessToken = jwt.sign(
     { id: user.id, email: user.email, role: user.role, name: user.name },
-    process.env.JWT_SECRET || 'secret',
+    config.jwtSecret,
     { expiresIn: '8h' }
   );
 
   const refreshToken = jwt.sign(
     { id: user.id },
-    process.env.JWT_REFRESH_SECRET || 'refresh-secret',
+    config.jwtRefreshSecret,
     { expiresIn: '7d' }
   );
 
@@ -152,7 +159,7 @@ router.post('/refresh', async (req, res: Response) => {
   try {
     const decoded = jwt.verify(
       refreshToken,
-      process.env.JWT_REFRESH_SECRET || 'refresh-secret'
+      config.jwtRefreshSecret
     ) as { id: string };
 
     const user = await prisma.user.findUnique({ where: { id: decoded.id } });
@@ -163,7 +170,7 @@ router.post('/refresh', async (req, res: Response) => {
 
     const accessToken = jwt.sign(
       { id: user.id, email: user.email, role: user.role, name: user.name },
-      process.env.JWT_SECRET || 'secret',
+      config.jwtSecret,
       { expiresIn: '8h' }
     );
 

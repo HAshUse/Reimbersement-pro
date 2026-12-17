@@ -13,6 +13,8 @@ import {
   AlertTriangle,
   FileText,
   Loader2,
+  Lock,
+  Radio,
   RotateCcw,
   Trash2,
   Upload,
@@ -335,43 +337,54 @@ export default function BatchUploadPage() {
                 </span>
               </div>
             </div>
-            <div className="text-xs text-gray-500">
-              Window: {activeWindow ? `🟢 Open (${activeWindow.label})` : '🔴 Closed (saves to Draft Vault)'}
+            <div className="flex items-center gap-1.5 text-xs font-medium">
+              {activeWindow ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <Radio className="w-3.5 h-3.5" aria-hidden="true" />
+                  Open ({activeWindow.label})
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-red-50 text-red-700 border border-red-200">
+                  <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                  Closed (saves to Draft Vault)
+                </span>
+              )}
             </div>
           </div>
         )}
 
         {/* Desktop Editable Table */}
         {rows.length > 0 && (
-          <div className="hidden md:block bg-white rounded-xl border border-gray-200 shadow-sm overflow-x-auto">
-            <table className="w-full text-sm">
+          <div className="hidden md:block bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+            <table className="w-full text-sm table-auto">
               <thead>
-                <tr className="border-b border-gray-100 bg-gray-50/70 text-xs font-medium text-gray-500 uppercase">
-                  <th className="px-3 py-3 text-left">Receipt</th>
-                  <th className="px-3 py-3 text-left">Category</th>
-                  <th className="px-3 py-3 text-left">Amount (₹)</th>
-                  <th className="px-3 py-3 text-left">Date</th>
-                  <th className="px-3 py-3 text-left">Vendor</th>
-                  <th className="px-3 py-3 text-left">Notes</th>
-                  <th className="px-3 py-3 text-left">Status</th>
-                  <th className="px-3 py-3 text-right">Actions</th>
+                <tr className="border-b border-slate-100 bg-slate-50/70 text-xs font-medium text-slate-500 uppercase">
+                  <th className="px-3 py-3 text-left w-14">Receipt</th>
+                  <th className="px-3 py-3 text-left min-w-[130px]">Category</th>
+                  <th className="px-3 py-3 text-left w-28">Amount (₹)</th>
+                  <th className="px-3 py-3 text-left w-36">Date</th>
+                  <th className="px-3 py-3 text-left min-w-[170px]">Vendor</th>
+                  <th className="px-3 py-3 text-left min-w-[130px]">Notes</th>
+                  <th className="px-3 py-3 text-left min-w-[150px]">Status</th>
+                  <th className="px-3 py-3 text-right w-20">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-slate-100">
                 {rows.map((row) => {
                   const errs = getRowErrors(row);
                   const isPdf = row.mimeType === 'application/pdf' || row.file.name.toLowerCase().endsWith('.pdf');
                   return (
-                    <tr key={row.id} className="align-top hover:bg-gray-50/40">
+                    <tr key={row.id} className="align-middle hover:bg-slate-50/50">
                       <td className="px-3 py-3">
                         <button
                           type="button"
+                          title="Preview receipt"
+                          aria-label={`Preview ${row.file.name}`}
                           onClick={() => setPreviewRow(row)}
-                          className="w-12 h-12 rounded-lg border border-gray-200 bg-gray-50 flex items-center justify-center overflow-hidden hover:ring-2 hover:ring-brand-400"
-                          title="Click to preview receipt"
+                          className="w-10 h-10 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center overflow-hidden hover:ring-2 hover:ring-blue-500"
                         >
                           {isPdf ? (
-                            <FileText className="w-5 h-5 text-red-500" />
+                            <FileText className="w-4 h-4 text-red-600" />
                           ) : (
                             <img src={row.receiptUrl || row.localUrl} alt="" className="w-full h-full object-cover" />
                           )}
@@ -383,13 +396,13 @@ export default function BatchUploadPage() {
                           value={row.category}
                           disabled={row.status === 'reading'}
                           onChange={(e) => updateRow(row.id, { category: e.target.value })}
-                          className={`border rounded-lg px-2 py-1.5 text-xs ${
-                            isLowConf(row, 'category') ? 'border-amber-400 bg-amber-50' : 'border-gray-300'
+                          className={`w-full h-9 border rounded-lg px-2.5 text-xs bg-white ${
+                            isLowConf(row, 'category') ? 'border-amber-400 bg-amber-50' : 'border-slate-300'
                           }`}
                         >
                           {Object.entries(CATEGORY_CONFIG).map(([v, c]) => (
                             <option key={v} value={v}>
-                              {c.icon} {c.label}
+                              {c.label}
                             </option>
                           ))}
                         </select>
@@ -403,15 +416,15 @@ export default function BatchUploadPage() {
                           disabled={row.status === 'reading'}
                           value={row.amount}
                           onChange={(e) => updateRow(row.id, { amount: e.target.value })}
-                          className={`w-24 border rounded-lg px-2 py-1.5 text-xs ${
+                          className={`w-full h-9 border rounded-lg px-2.5 text-xs tabular-nums ${
                             errs.amount
                               ? 'border-red-400 bg-red-50'
                               : isLowConf(row, 'amount')
                               ? 'border-amber-400 bg-amber-50'
-                              : 'border-gray-300'
+                              : 'border-slate-300'
                           }`}
                         />
-                        {errs.amount && <p className="text-[11px] text-red-600 mt-0.5">{errs.amount}</p>}
+                        {errs.amount && <p className="text-[11px] text-red-600 mt-1 leading-tight">{errs.amount}</p>}
                       </td>
 
                       <td className="px-3 py-3">
@@ -420,15 +433,15 @@ export default function BatchUploadPage() {
                           disabled={row.status === 'reading'}
                           value={row.expenseDate}
                           onChange={(e) => updateRow(row.id, { expenseDate: e.target.value })}
-                          className={`border rounded-lg px-2 py-1.5 text-xs ${
+                          className={`w-full h-9 border rounded-lg px-2.5 text-xs tabular-nums ${
                             errs.expenseDate
                               ? 'border-red-400 bg-red-50'
                               : isLowConf(row, 'date')
                               ? 'border-amber-400 bg-amber-50'
-                              : 'border-gray-300'
+                              : 'border-slate-300'
                           }`}
                         />
-                        {errs.expenseDate && <p className="text-[11px] text-red-600 mt-0.5">{errs.expenseDate}</p>}
+                        {errs.expenseDate && <p className="text-[11px] text-red-600 mt-1 leading-tight">{errs.expenseDate}</p>}
                       </td>
 
                       <td className="px-3 py-3">
@@ -438,15 +451,15 @@ export default function BatchUploadPage() {
                           value={row.description}
                           onChange={(e) => updateRow(row.id, { description: e.target.value })}
                           placeholder="Vendor"
-                          className={`w-40 border rounded-lg px-2 py-1.5 text-xs ${
+                          className={`w-full h-9 border rounded-lg px-2.5 text-xs ${
                             errs.description
                               ? 'border-red-400 bg-red-50'
                               : isLowConf(row, 'vendor')
                               ? 'border-amber-400 bg-amber-50'
-                              : 'border-gray-300'
+                              : 'border-slate-300'
                           }`}
                         />
-                        {errs.description && <p className="text-[11px] text-red-600 mt-0.5">{errs.description}</p>}
+                        {errs.description && <p className="text-[11px] text-red-600 mt-1 leading-tight">{errs.description}</p>}
                       </td>
 
                       <td className="px-3 py-3">
@@ -456,37 +469,48 @@ export default function BatchUploadPage() {
                           value={row.remarks}
                           onChange={(e) => updateRow(row.id, { remarks: e.target.value })}
                           placeholder="Optional"
-                          className="w-32 border border-gray-300 rounded-lg px-2 py-1.5 text-xs"
+                          className="w-full h-9 border border-slate-300 rounded-lg px-2.5 text-xs"
                         />
                       </td>
 
-                      <td className="px-3 py-3 space-y-1">
-                        <div>{statusChip(row)}</div>
-                        {row.isDuplicate && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100 text-amber-800">
-                            <AlertTriangle className="w-3 h-3" /> Duplicate
-                          </span>
+                      <td className="px-3 py-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {statusChip(row)}
+                          {row.isDuplicate && (
+                            <span
+                              title="This receipt looks like it was already added"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100 text-amber-800"
+                            >
+                              <AlertTriangle className="w-3 h-3" aria-hidden="true" /> Duplicate
+                            </span>
+                          )}
+                        </div>
+                        {row.errorMessage && (
+                          <p title={row.errorMessage} className="text-[11px] text-red-600 mt-1 truncate max-w-[170px]">
+                            {row.errorMessage}
+                          </p>
                         )}
-                        {row.errorMessage && <p className="text-[11px] text-red-600 max-w-[140px]">{row.errorMessage}</p>}
                       </td>
 
                       <td className="px-3 py-3 text-right">
-                        <div className="inline-flex items-center gap-1">
+                        <div className="inline-flex items-center justify-end gap-1">
                           {row.status === 'failed' && (
                             <button
                               type="button"
-                              onClick={() => retryRow(row)}
                               title="Retry extraction"
-                              className="p-1.5 rounded-lg text-brand-600 hover:bg-brand-50"
+                              aria-label="Retry extraction"
+                              onClick={() => retryRow(row)}
+                              className="p-2 rounded-lg text-blue-600 hover:bg-blue-50"
                             >
                               <RotateCcw className="w-4 h-4" />
                             </button>
                           )}
                           <button
                             type="button"
-                            onClick={() => deleteRow(row.id)}
                             title="Delete row"
-                            className="p-1.5 rounded-lg text-red-500 hover:bg-red-50"
+                            aria-label="Delete row"
+                            onClick={() => deleteRow(row.id)}
+                            className="p-2 rounded-lg text-red-600 hover:bg-red-50"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>

@@ -1,10 +1,18 @@
 import { Router, Response } from 'express';
+import { z } from 'zod';
 import prisma from '../lib/prisma';
 import { demoStore, isDemoMode } from '../lib/demoStore';
 import { authenticate, requireAdmin, AuthRequest } from '../middleware/auth';
 
 const router = Router();
 router.use(authenticate, requireAdmin);
+
+const updateUserSchema = z.object({
+  role: z.enum(['EMPLOYEE', 'ADMIN']).optional(),
+  isActive: z.boolean().optional(),
+  department: z.string().max(100).optional(),
+  phone: z.string().max(30).optional(),
+});
 
 // GET /api/users - Admin: list all users
 router.get('/', async (_req, res: Response) => {
@@ -37,7 +45,12 @@ router.get('/', async (_req, res: Response) => {
 // PATCH /api/users/:id - Admin: update user role or status
 router.patch('/:id', async (req: AuthRequest, res: Response) => {
   try {
-    const { role, isActive, department, phone } = req.body;
+    const { role, isActive, department, phone } = updateUserSchema.parse(req.body);
+
+    if (req.params.id === req.user!.id && (role === 'EMPLOYEE' || isActive === false)) {
+      res.status(400).json({ error: 'Cannot demote or deactivate your own admin account.' });
+      return;
+    }
 
     if (isDemoMode()) {
       const user = demoStore.users.find((u) => u.id === req.params.id);
@@ -69,6 +82,10 @@ router.patch('/:id', async (req: AuthRequest, res: Response) => {
 
     res.json(user);
   } catch (error) {
+    if (error instanceof z.ZodError) {
+      res.status(400).json({ error: 'Invalid user update payload', details: error.errors });
+      return;
+    }
     res.status(500).json({ error: 'Failed to update user' });
   }
 });

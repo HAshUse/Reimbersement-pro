@@ -183,35 +183,38 @@ router.post('/process', requireAdmin, async (req: AuthRequest, res: Response) =>
         breakdown[c.category] = (breakdown[c.category] || 0) + Number(c.amount);
       }
 
-      // Create payment record
-      const payment = await prisma.payment.create({
-        data: {
-          windowId,
-          employeeId,
-          totalAmount: new Decimal(totalAmount),
-          categoryBreakdown: breakdown,
-          paidAt: new Date(),
-          paidById: req.user!.id,
-          paymentRef,
-          notificationSent: false,
-        },
-      });
-
-      // Mark claims as PAID
-      await prisma.claim.updateMany({
-        where: { employeeId, windowId, status: 'APPROVED' },
-        data: { status: 'PAID' },
-      });
-
-      // Create in-app notification
       const employee = claims[0].employee;
-      await prisma.notification.create({
-        data: {
-          userId: employeeId,
-          type: 'PAYMENT_CREDITED',
-          title: '💸 Payment Credited!',
-          message: `Your reimbursement of ₹${totalAmount.toLocaleString('en-IN')} has been credited. Check your account within 1-2 business days.`,
-        },
+
+      // Atomically create payment, mark claims PAID, and insert in-app notification
+      const payment = await prisma.$transaction(async (tx) => {
+        const created = await tx.payment.create({
+          data: {
+            windowId,
+            employeeId,
+            totalAmount: new Decimal(totalAmount),
+            categoryBreakdown: breakdown,
+            paidAt: new Date(),
+            paidById: req.user!.id,
+            paymentRef,
+            notificationSent: false,
+          },
+        });
+
+        await tx.claim.updateMany({
+          where: { employeeId, windowId, status: 'APPROVED' },
+          data: { status: 'PAID' },
+        });
+
+        await tx.notification.create({
+          data: {
+            userId: employeeId,
+            type: 'PAYMENT_CREDITED',
+            title: 'Payment Credited',
+            message: `Your reimbursement of ₹${totalAmount.toLocaleString('en-IN')} has been credited. Check your account within 1-2 business days.`,
+          },
+        });
+
+        return created;
       });
 
       // Send email notification
