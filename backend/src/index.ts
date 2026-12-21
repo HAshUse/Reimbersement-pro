@@ -70,9 +70,12 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
   res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(PORT, () => {
-  console.log(`🚀 ReimbursePro API running on http://localhost:${PORT}`);
-  console.log(`📋 Health check: http://localhost:${PORT}/health`);
-});
+// Only bind a port outside Vercel's serverless runtime
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`🚀 ReimbursePro API running on http://localhost:${PORT}`);
+    console.log(`📋 Health check: http://localhost:${PORT}/health`);
+  });
+}
 
 export default app;
