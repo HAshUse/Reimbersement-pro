@@ -219,12 +219,12 @@ export default function AdminDashboard() {
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-end gap-2">
               <select
                 aria-label="Filter by status"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="text-sm border border-slate-300 rounded-lg px-3 py-2 bg-white"
+                className="w-full sm:w-auto min-h-[42px] text-sm border border-border rounded-lg px-3 py-2 bg-white"
               >
                 <option value="">All Status</option>
                 {Object.entries(STATUS_CONFIG).map(([v, c]) => (
@@ -236,7 +236,7 @@ export default function AdminDashboard() {
                 aria-label="Filter by category"
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
-                className="text-sm border border-slate-300 rounded-lg px-3 py-2 bg-white"
+                className="w-full sm:w-auto min-h-[42px] text-sm border border-border rounded-lg px-3 py-2 bg-white"
               >
                 <option value="">All Categories</option>
                 {Object.entries(CATEGORY_CONFIG).map(([v, c]) => (
@@ -248,7 +248,7 @@ export default function AdminDashboard() {
                 aria-label="Filter by department"
                 value={deptFilter}
                 onChange={(e) => setDeptFilter(e.target.value)}
-                className="text-sm border border-slate-300 rounded-lg px-3 py-2 bg-white"
+                className="col-span-2 sm:col-span-1 w-full sm:w-auto min-h-[42px] text-sm border border-border rounded-lg px-3 py-2 bg-white"
               >
                 <option value="">All Departments</option>
                 {departments.map((d) => (
@@ -256,20 +256,28 @@ export default function AdminDashboard() {
                 ))}
               </select>
 
-              <input
-                type="date"
-                aria-label="From date"
-                value={fromDate}
-                onChange={(e) => setFromDate(e.target.value)}
-                className="text-sm border border-slate-300 rounded-lg px-3 py-2 bg-white"
-              />
-              <input
-                type="date"
-                aria-label="To date"
-                value={toDate}
-                onChange={(e) => setToDate(e.target.value)}
-                className="text-sm border border-slate-300 rounded-lg px-3 py-2 bg-white"
-              />
+              <div className="flex flex-col gap-1">
+                <label htmlFor="filter-from-date" className="text-[11px] font-medium text-stone-500 sm:sr-only">From</label>
+                <input
+                  id="filter-from-date"
+                  type="date"
+                  aria-label="From date"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="w-full sm:w-auto min-h-[42px] text-sm border border-border rounded-lg px-3 py-2 bg-white tabular-nums"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="filter-to-date" className="text-[11px] font-medium text-stone-500 sm:sr-only">To</label>
+                <input
+                  id="filter-to-date"
+                  type="date"
+                  aria-label="To date"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="w-full sm:w-auto min-h-[42px] text-sm border border-border rounded-lg px-3 py-2 bg-white tabular-nums"
+                />
+              </div>
             </div>
           </div>
 
