@@ -267,6 +267,9 @@ export default function BatchUploadPage() {
   });
 
   const anyReading = rows.some((r) => r.status === 'reading');
+  const readingCount = rows.filter((r) => r.status === 'reading').length;
+  const doneCount = rows.length - readingCount;
+  const progressPct = rows.length > 0 ? Math.round((doneCount / rows.length) * 100) : 0;
   const needsReviewCount = rows.filter((r) => r.status === 'needs_review').length;
   const totalAmount = rows.reduce((sum, r) => {
     const n = Number(r.amount);
@@ -312,17 +315,42 @@ export default function BatchUploadPage() {
             if (e.dataTransfer.files?.length) addFiles(e.dataTransfer.files);
           }}
           onClick={() => document.getElementById('batch-upload')?.click()}
-          className={`bg-white border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition-colors ${
-            isDragging ? 'border-brand-500 bg-brand-50' : 'border-gray-300 hover:border-brand-400'
+          aria-busy={anyReading}
+          className={`bg-white border-2 border-dashed rounded-xl p-6 sm:p-8 text-center cursor-pointer transition-colors ${
+            anyReading
+              ? 'border-[#14213d]/40 bg-stone-50/70'
+              : isDragging
+              ? 'border-[#14213d] bg-stone-100'
+              : 'border-border hover:border-stone-400'
           }`}
         >
-          <Upload className="w-9 h-9 text-gray-400 mx-auto mb-2" />
-          <p className="text-sm font-medium text-gray-700">
-            Drop up to {MAX_FILES} receipts here, or click to select files
-          </p>
-          <p className="text-xs text-gray-400 mt-1">
-            JPG, PNG, PDF up to 10 MB each ({rows.length}/{MAX_FILES} added)
-          </p>
+          {anyReading ? (
+            <div role="status" aria-live="polite" className="max-w-sm mx-auto space-y-2.5 py-1">
+              <div className="inline-flex items-center gap-2 text-sm font-semibold text-stone-900">
+                <Loader2 className="w-4 h-4 text-[#14213d] animate-spin" aria-hidden="true" />
+                <span>Uploading &amp; reading {doneCount} of {rows.length} receipts...</span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-stone-200 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#14213d] transition-all duration-300"
+                  style={{ width: `${Math.max(8, progressPct)}%` }}
+                />
+              </div>
+              <p className="text-xs text-stone-500">
+                {readingCount} remaining · Tap or drop to add more ({rows.length}/{MAX_FILES})
+              </p>
+            </div>
+          ) : (
+            <>
+              <Upload className="w-8 h-8 text-stone-400 mx-auto mb-2" aria-hidden="true" />
+              <p className="text-sm font-medium text-stone-800">
+                Drop up to {MAX_FILES} receipts here, or tap to select files
+              </p>
+              <p className="text-xs text-stone-500 mt-1">
+                JPG, PNG, PDF up to 10 MB each ({rows.length}/{MAX_FILES} added)
+              </p>
+            </>
+          )}
           <input
             id="batch-upload"
             type="file"
@@ -573,11 +601,16 @@ export default function BatchUploadPage() {
                       onClick={() => setPreviewRow(row)}
                       className="flex items-center gap-2 text-left"
                     >
-                      <div className="w-10 h-10 rounded-lg border border-gray-200 bg-gray-50 flex items-center justify-center overflow-hidden">
+                      <div className="relative w-10 h-10 rounded-lg border border-border bg-stone-50 flex items-center justify-center overflow-hidden flex-shrink-0">
                         {isPdf ? (
-                          <FileText className="w-5 h-5 text-red-500" />
+                          <FileText className="w-5 h-5 text-rose-600" />
                         ) : (
                           <img src={row.receiptUrl || row.localUrl} alt="" className="w-full h-full object-cover" />
+                        )}
+                        {row.status === 'reading' && (
+                          <div className="absolute inset-0 bg-white/75 flex items-center justify-center">
+                            <Loader2 className="w-4 h-4 text-[#14213d] animate-spin" aria-hidden="true" />
+                          </div>
                         )}
                       </div>
                       <span className="text-xs font-medium text-gray-700 truncate max-w-[140px]">{row.file.name}</span>
@@ -665,15 +698,25 @@ export default function BatchUploadPage() {
               Clear all
             </Button>
             <Button
-              className="gradient-brand text-white min-w-[200px]"
+              className="gradient-brand text-white min-w-[200px] min-h-[44px]"
               disabled={!canSubmit}
               onClick={() => submitBatch()}
             >
-              {isSaving
-                ? 'Saving...'
-                : activeWindow
-                ? `Submit all (${rows.length})`
-                : `Save all to Draft Vault (${rows.length})`}
+              {isSaving ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" aria-hidden="true" />
+                  Saving...
+                </>
+              ) : anyReading ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" aria-hidden="true" />
+                  Uploading ({doneCount}/{rows.length})...
+                </>
+              ) : activeWindow ? (
+                `Submit all (${rows.length})`
+              ) : (
+                `Save all to Draft Vault (${rows.length})`
+              )}
             </Button>
           </div>
         )}

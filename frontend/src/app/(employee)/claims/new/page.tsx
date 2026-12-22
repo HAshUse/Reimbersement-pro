@@ -247,24 +247,35 @@ export default function NewClaimPage() {
         {/* TOP: Smart Receipt Upload Dropzone */}
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
           <div
-            onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+            onDragOver={(e) => { e.preventDefault(); if (!extracting) setIsDragging(true); }}
             onDragLeave={() => setIsDragging(false)}
             onDrop={(e) => {
               e.preventDefault();
               setIsDragging(false);
+              if (extracting) return;
               const f = e.dataTransfer.files?.[0];
               if (f) handleFile(f);
             }}
-            onClick={() => document.getElementById('receipt-upload')?.click()}
-            className={`border-2 border-dashed rounded-xl p-6 text-center transition-colors cursor-pointer ${
-              isDragging ? 'border-brand-500 bg-brand-50' : 'border-gray-300 hover:border-brand-400'
+            onClick={() => { if (!extracting) document.getElementById('receipt-upload')?.click(); }}
+            aria-busy={extracting}
+            className={`relative overflow-hidden border-2 border-dashed rounded-xl p-6 text-center transition-colors ${
+              extracting
+                ? 'border-[#14213d]/40 bg-stone-50 cursor-wait'
+                : isDragging
+                ? 'border-[#14213d] bg-stone-100 cursor-pointer'
+                : 'border-border hover:border-stone-400 cursor-pointer'
             }`}
           >
             {extracting ? (
-              <div className="flex flex-col items-center gap-2 py-2">
-                <Loader2 className="w-8 h-8 text-brand-600 animate-spin" />
-                <p className="text-sm font-semibold text-brand-700">Reading your receipt...</p>
-                <p className="text-xs text-gray-500">Extracting amount, date, vendor, and category</p>
+              <div role="status" aria-live="polite" className="flex flex-col items-center gap-2.5 py-2">
+                <Loader2 className="w-7 h-7 text-[#14213d] animate-spin" aria-hidden="true" />
+                <p className="text-sm font-semibold text-stone-900">
+                  {selectedFile ? `Uploading ${selectedFile.name}...` : 'Importing receipt from Drive...'}
+                </p>
+                <p className="text-xs text-stone-500">Reading amount, date, vendor, and category</p>
+                <div className="w-48 max-w-full h-1.5 rounded-full bg-stone-200 overflow-hidden mt-1">
+                  <div className="h-full w-1/2 rounded-full bg-[#14213d] animate-pulse" />
+                </div>
               </div>
             ) : (
               <>
@@ -314,9 +325,16 @@ export default function NewClaimPage() {
               variant="outline"
               disabled={extracting || !driveUrl.trim()}
               onClick={handleDriveImport}
-              className="min-h-[38px]"
+              className="min-h-[40px] min-w-[152px]"
             >
-              Import from Drive
+              {extracting && !selectedFile ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" aria-hidden="true" />
+                  Importing...
+                </>
+              ) : (
+                'Import from Drive'
+              )}
             </Button>
           </div>
 
