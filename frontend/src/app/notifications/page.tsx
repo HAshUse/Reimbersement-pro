@@ -5,10 +5,12 @@ import { AppShell } from '@/components/shared/AppShell';
 import { api } from '@/lib/api';
 import { formatRelative } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { useToast } from '@/components/ui/use-toast';
 import { Bell, CheckCheck } from 'lucide-react';
 
 export default function NotificationsPage() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   const { data, isLoading } = useQuery({
     queryKey: ['notifications'],
@@ -18,6 +20,9 @@ export default function NotificationsPage() {
   const { mutate: markAllRead, isPending } = useMutation({
     mutationFn: () => api.markNotificationsRead(),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications'] }),
+    onError: (err) => {
+      toast({ title: 'Could not update notifications', description: (err as Error).message, variant: 'destructive' });
+    },
   });
 
   return (

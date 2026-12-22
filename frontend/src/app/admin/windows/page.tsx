@@ -7,6 +7,7 @@ import { AppShell } from '@/components/shared/AppShell';
 import { api } from '@/lib/api';
 import { formatDate } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { useToast } from '@/components/ui/use-toast';
 import { Calendar, Clock, XCircle } from 'lucide-react';
 
 interface WindowForm {
@@ -18,6 +19,7 @@ interface WindowForm {
 
 export default function WindowsPage() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const { register, handleSubmit, reset, formState: { errors } } = useForm<WindowForm>();
 
   const { data: windows } = useQuery({
@@ -36,6 +38,10 @@ export default function WindowsPage() {
       queryClient.invalidateQueries({ queryKey: ['windows'] });
       queryClient.invalidateQueries({ queryKey: ['active-window'] });
       reset();
+      toast({ title: 'Upload window opened' });
+    },
+    onError: (err) => {
+      toast({ title: 'Could not open window', description: (err as Error).message, variant: 'destructive' });
     },
   });
 
@@ -44,6 +50,10 @@ export default function WindowsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['windows'] });
       queryClient.invalidateQueries({ queryKey: ['active-window'] });
+      toast({ title: 'Upload window closed' });
+    },
+    onError: (err) => {
+      toast({ title: 'Could not close window', description: (err as Error).message, variant: 'destructive' });
     },
   });
 
