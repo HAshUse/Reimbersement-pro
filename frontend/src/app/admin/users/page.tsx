@@ -41,7 +41,48 @@ export default function UsersPage() {
             <h2 className="font-semibold text-slate-900">All Users</h2>
             <span className="text-sm text-slate-500 tabular-nums">{users?.length || 0} users</span>
           </div>
-          <div className="overflow-x-auto">
+          {/* Mobile card list */}
+          <div className="md:hidden divide-y divide-border">
+            {isLoading ? (
+              <p className="text-center py-12 text-stone-400 text-sm">Loading...</p>
+            ) : users?.map((user) => (
+              <div key={user.id} className="p-4 flex flex-col gap-3">
+                <div className="flex items-center gap-3">
+                  {user.image && <img src={user.image} alt="" className="w-9 h-9 rounded-full border border-border" />}
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-semibold text-stone-900 truncate">{user.name}</p>
+                    <p className="text-xs text-stone-500 truncate">{user.email}</p>
+                  </div>
+                  <span className={`status-pill ${user.role === 'ADMIN' ? 'bg-stone-900 text-white' : 'status-submitted'}`}>
+                    {user.role === 'ADMIN' ? 'Admin' : 'Employee'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-xs text-stone-500">
+                  <span className="tabular-nums">{(user as { _count?: { claims?: number } })._count?.claims || 0} claims · {user.department || 'No dept'}</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label={user.role === 'EMPLOYEE' ? `Promote ${user.name} to Admin` : `Demote ${user.name} to Employee`}
+                      onClick={() => updateUser({ id: user.id, data: { role: user.role === 'EMPLOYEE' ? 'ADMIN' : 'EMPLOYEE' } })}
+                      className="p-2.5 rounded-lg text-stone-700 hover:bg-stone-100 min-w-[44px] min-h-[44px] flex items-center justify-center"
+                    >
+                      <Shield className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={user.isActive ? `Deactivate ${user.name}` : `Activate ${user.name}`}
+                      onClick={() => updateUser({ id: user.id, data: { isActive: !user.isActive } })}
+                      className={`p-2.5 rounded-lg min-w-[44px] min-h-[44px] flex items-center justify-center ${user.isActive ? 'text-rose-600 hover:bg-rose-50' : 'text-emerald-600 hover:bg-emerald-50'}`}
+                    >
+                      {user.isActive ? <UserX className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50/70">

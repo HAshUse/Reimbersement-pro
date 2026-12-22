@@ -1,0 +1,9 @@
+{
+  "name": "ReimbursePro",
+  "short_name": "ReimbursePro",
+  "description": "Submit, track, and manage employee expense reimbursements.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF9F6",
+  "theme_color": "#14213D"
+}

@@ -11,7 +11,7 @@ import { api, type ReceiptExtraction } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { CATEGORY_CONFIG } from '@/lib/utils';
 import { ReceiptPreview } from '@/components/claims/ReceiptPreview';
-import { AlertCircle, AlertTriangle, CheckCircle, Link2, Loader2, Sparkles, Upload } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle, CheckCircle2, Link2, Loader2, Save, Send, Sparkles, Upload } from 'lucide-react';
 
 const claimSchema = z.object({
   expenseDate: z.string().min(1, 'Date is required'),
@@ -270,8 +270,9 @@ export default function NewClaimPage() {
               <>
                 <Upload className="w-8 h-8 text-gray-400 mx-auto mb-2" />
                 {selectedFile ? (
-                  <p className="text-sm text-green-700 font-medium">
-                    ✅ {selectedFile.name} — click or drop another file to replace
+                  <p className="text-sm text-emerald-800 font-medium inline-flex items-center justify-center gap-1.5 flex-wrap">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" aria-hidden="true" />
+                    <span>{selectedFile.name} — tap or drop another file to replace</span>
                   </p>
                 ) : (
                   <>
@@ -474,23 +475,25 @@ export default function NewClaimPage() {
             )}
 
             {/* Action Buttons */}
-            <div className="flex gap-3 pt-2">
+            <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-2">
               <Button
                 type="submit"
                 variant="outline"
-                className="flex-1 border-gray-300"
+                className="flex-1 min-h-[44px]"
                 onClick={() => setValue('isDraftVault', true)}
                 disabled={isPending || extracting}
               >
-                💾 Save to Vault
+                <Save className="w-4 h-4 mr-1.5" aria-hidden="true" />
+                Save to Vault
               </Button>
               <Button
                 type="submit"
-                className="flex-1 gradient-brand text-white"
+                className="flex-1 min-h-[44px] gradient-brand text-white"
                 onClick={() => setValue('isDraftVault', false)}
                 disabled={isPending || extracting || !activeWindow}
               >
-                {isPending ? 'Submitting...' : '📤 Submit Claim'}
+                <Send className="w-4 h-4 mr-1.5" aria-hidden="true" />
+                {isPending ? 'Submitting...' : 'Submit Claim'}
               </Button>
             </div>
             {!activeWindow && (

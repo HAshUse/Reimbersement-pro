@@ -273,7 +273,67 @@ export default function AdminDashboard() {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile & Tablet Approval Cards */}
+          <div className="lg:hidden divide-y divide-border">
+            {isLoading ? (
+              <p className="text-center py-12 text-stone-400 text-sm">Loading claims...</p>
+            ) : filteredClaims.length === 0 ? (
+              <p className="text-center py-12 text-stone-400 text-sm">No claims match your filters</p>
+            ) : (
+              filteredClaims.map((claim) => (
+                <div key={claim.id} className={`p-4 space-y-3 ${claim.isFlagged ? 'bg-amber-50/50' : ''}`}>
+                  <div className="flex items-start gap-3">
+                    {claim.status === 'SUBMITTED' && !claim.isFlagged && (
+                      <input
+                        type="checkbox"
+                        aria-label={`Select claim ${claim.description}`}
+                        checked={selectedIds.includes(claim.id)}
+                        onChange={() => toggleSelect(claim.id)}
+                        className="mt-1 h-4 w-4 rounded"
+                      />
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-sm font-semibold text-stone-900 truncate">{claim.employee?.name}</p>
+                        <p className="text-sm font-bold text-stone-900 tabular-nums whitespace-nowrap">{formatCurrency(claim.amount)}</p>
+                      </div>
+                      <p className="text-sm text-stone-700 mt-0.5 flex items-center gap-1.5">
+                        {claim.isFlagged && <Flag className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" aria-label="Over spending limit" />}
+                        <span className="truncate">{claim.description}</span>
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 mt-2">
+                        <CategoryBadge category={claim.category} />
+                        <StatusBadge status={claim.status} />
+                        <span className="text-xs text-stone-500 tabular-nums ml-auto">{formatDate(claim.expenseDate)}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {(claim.receiptUrl || claim.status === 'SUBMITTED') && (
+                    <div className="flex items-center gap-2 pt-1">
+                      {claim.receiptUrl && (
+                        <Button type="button" size="sm" variant="outline" className="min-h-[40px]" onClick={() => setViewingClaim(claim)}>
+                          <Eye className="w-4 h-4 mr-1.5" /> Receipt
+                        </Button>
+                      )}
+                      {claim.status === 'SUBMITTED' && (
+                        <>
+                          <Button type="button" size="sm" variant="outline" className="min-h-[40px] text-emerald-700 border-emerald-200 hover:bg-emerald-50 flex-1" onClick={() => handleApproveClick(claim)}>
+                            <CheckCircle2 className="w-4 h-4 mr-1" /> Approve
+                          </Button>
+                          <Button type="button" size="sm" variant="outline" className="min-h-[40px] text-rose-700 border-rose-200 hover:bg-rose-50 flex-1" onClick={() => handleRejectClick(claim)}>
+                            <XCircle className="w-4 h-4 mr-1" /> Reject
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden lg:block overflow-x-auto">
             <table className="w-full">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50/70">

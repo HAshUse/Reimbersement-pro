@@ -10,7 +10,7 @@ import {
 } from 'recharts';
 import { Banknote, Clock, FileText, Users } from 'lucide-react';
 
-const COLORS = ['#667eea', '#764ba2', '#f093fb', '#f5576c', '#4facfe', '#43e97b', '#fa709a'];
+const COLORS = ['#14213d', '#0f766e', '#b45309', '#3b6e8c', '#64748b', '#a16207', '#881337'];
 
 export default function AnalyticsPage() {
   const { data: overview } = useQuery({ queryKey: ['analytics-overview'], queryFn: () => api.getAnalyticsOverview() });
@@ -69,7 +69,7 @@ export default function AnalyticsPage() {
                   <XAxis dataKey="name" tick={{ fontSize: 12 }} />
                   <YAxis tick={{ fontSize: 12 }} tickFormatter={v => `₹${(v/1000).toFixed(0)}k`} />
                   <Tooltip formatter={(v: number) => [formatCurrency(v), 'Amount']} />
-                  <Bar dataKey="total" fill="#667eea" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="total" fill="#14213d" radius={[5, 5, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             ) : (
@@ -105,7 +105,7 @@ export default function AnalyticsPage() {
                 <XAxis dataKey="month" tick={{ fontSize: 12 }} />
                 <YAxis tick={{ fontSize: 12 }} tickFormatter={v => `₹${(v/1000).toFixed(0)}k`} />
                 <Tooltip formatter={(v: number) => [formatCurrency(v), 'Spend']} />
-                <Line type="monotone" dataKey="total" stroke="#667eea" strokeWidth={2.5} dot={{ fill: '#667eea', r: 4 }} />
+                <Line type="monotone" dataKey="total" stroke="#14213d" strokeWidth={2.5} dot={{ fill: '#14213d', r: 4 }} />
               </LineChart>
             </ResponsiveContainer>
           ) : (

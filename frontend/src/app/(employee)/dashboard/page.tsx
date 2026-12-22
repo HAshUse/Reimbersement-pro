@@ -183,32 +183,54 @@ export default function EmployeeDashboard() {
               <p className="text-slate-400 text-sm mt-1">Upload your first receipt to get started.</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b border-slate-100 bg-slate-50/70">
-                    <th className="text-left text-xs font-medium text-slate-500 uppercase px-5 py-3">Date</th>
-                    <th className="text-left text-xs font-medium text-slate-500 uppercase px-5 py-3">Category</th>
-                    <th className="text-left text-xs font-medium text-slate-500 uppercase px-5 py-3">Description</th>
-                    <th className="text-right text-xs font-medium text-slate-500 uppercase px-5 py-3">Amount</th>
-                    <th className="text-left text-xs font-medium text-slate-500 uppercase px-5 py-3">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {claims.slice(0, 15).map((claim) => (
-                    <tr key={claim.id} className="hover:bg-slate-50/60 transition-colors">
-                      <td className="px-5 py-4 text-sm text-slate-600 tabular-nums">{formatDate(claim.expenseDate)}</td>
-                      <td className="px-5 py-4"><CategoryBadge category={claim.category} /></td>
-                      <td className="px-5 py-4 text-sm text-slate-800 max-w-[240px] truncate">{claim.description}</td>
-                      <td className="px-5 py-4 text-sm font-semibold text-slate-900 text-right tabular-nums">
+            <>
+              {/* Mobile card list */}
+              <div className="md:hidden divide-y divide-border">
+                {claims.slice(0, 15).map((claim) => (
+                  <div key={claim.id} className="p-4 space-y-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="text-sm font-medium text-stone-900 leading-snug">{claim.description}</p>
+                      <p className="text-sm font-semibold text-stone-900 tabular-nums whitespace-nowrap">
                         {formatCurrency(claim.amount)}
-                      </td>
-                      <td className="px-5 py-4"><StatusBadge status={claim.status} /></td>
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
+                      <CategoryBadge category={claim.category} />
+                      <StatusBadge status={claim.status} />
+                      <span className="tabular-nums ml-auto">{formatDate(claim.expenseDate)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full">
+                  <thead>
+                    <tr className="border-b border-border bg-stone-50/70">
+                      <th className="text-left text-xs font-medium text-stone-500 uppercase tracking-wide px-5 py-3">Date</th>
+                      <th className="text-left text-xs font-medium text-stone-500 uppercase tracking-wide px-5 py-3">Category</th>
+                      <th className="text-left text-xs font-medium text-stone-500 uppercase tracking-wide px-5 py-3">Description</th>
+                      <th className="text-right text-xs font-medium text-stone-500 uppercase tracking-wide px-5 py-3">Amount</th>
+                      <th className="text-left text-xs font-medium text-stone-500 uppercase tracking-wide px-5 py-3">Status</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {claims.slice(0, 15).map((claim) => (
+                      <tr key={claim.id} className="hover:bg-stone-50/60 transition-colors">
+                        <td className="px-5 py-4 text-sm text-stone-600 tabular-nums">{formatDate(claim.expenseDate)}</td>
+                        <td className="px-5 py-4"><CategoryBadge category={claim.category} /></td>
+                        <td className="px-5 py-4 text-sm text-stone-800 max-w-[260px] truncate">{claim.description}</td>
+                        <td className="px-5 py-4 text-sm font-semibold text-stone-900 text-right tabular-nums">
+                          {formatCurrency(claim.amount)}
+                        </td>
+                        <td className="px-5 py-4"><StatusBadge status={claim.status} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
       </div>
