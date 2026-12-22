@@ -143,6 +143,29 @@ async function runSecurityTests() {
     const batchData = (await batchRes.json()) as { claims: Array<{ isFlagged: boolean }> };
     assert.strictEqual(batchData.claims[1].isFlagged, true, 'Expected second split claim to be flagged over monthly limit');
 
+    // 10. Reject invalid query filter on GET /api/claims with 400 (instead of 500)
+    const badFilter = await fetch(`${base}/api/claims?status=NOT_A_STATUS`, {
+      headers: { Authorization: `Bearer ${empToken}` },
+    });
+    assert.strictEqual(badFilter.status, 400, 'Expected 400 for invalid claim status filter');
+
+    // 11. Re-sign stale receiptUrl from receiptKey on GET /api/claims
+    const staleClaim = demoStore.claims.find((c) => c.employeeId === emp.id)!;
+    staleClaim.receiptKey = `${emp.id}_sample.pdf`;
+    staleClaim.receiptUrl = 'http://localhost:3001/api/receipts/file/expired?expires=1&sig=bad';
+    const listRes = await fetch(`${base}/api/claims`, {
+      headers: { Authorization: `Bearer ${empToken}` },
+    });
+    assert.strictEqual(listRes.status, 200);
+    const listData = (await listRes.json()) as Array<{ id: string; receiptUrl?: string }>;
+    const refreshed = listData.find((c) => c.id === staleClaim.id);
+    assert.ok(
+      refreshed?.receiptUrl &&
+        refreshed.receiptUrl.includes('/api/receipts/file/') &&
+        !refreshed.receiptUrl.includes('sig=bad'),
+      'Expected receiptUrl to be re-signed'
+    );
+
     console.log('✅ Security & business-rule tests passed.');
   } finally {
     server.close();

@@ -30,6 +30,8 @@ const demoProvider = Credentials({
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   trustHost: true,
+  // Match backend JWT expiry (8h) so sessions don't stay half-logged-in after token expiry
+  session: { maxAge: 8 * 60 * 60 },
   providers: [
     Google({
       clientId: process.env.GOOGLE_CLIENT_ID!,

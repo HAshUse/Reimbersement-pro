@@ -106,7 +106,10 @@ export default function NewClaimPage() {
     }
 
     setSelectedFile(file);
-    setPreviewUrl(URL.createObjectURL(file));
+    setPreviewUrl((prev) => {
+      if (prev?.startsWith('blob:')) URL.revokeObjectURL(prev);
+      return URL.createObjectURL(file);
+    });
     setPreviewMime(file.type);
     setExtracting(true);
 

@@ -36,6 +36,9 @@ export default function VaultPage() {
       setTransferred(true);
       toast({ title: 'Drafts transferred', description: 'Your drafts have been submitted to the active window.' });
     },
+    onError: (err) => {
+      toast({ title: 'Transfer failed', description: (err as Error).message, variant: 'destructive' });
+    },
   });
 
   const { mutate: saveEdit, isPending: isSavingEdit } = useMutation({
@@ -46,6 +49,9 @@ export default function VaultPage() {
       setEditingId(null);
       toast({ title: 'Draft updated' });
     },
+    onError: (err) => {
+      toast({ title: 'Update failed', description: (err as Error).message, variant: 'destructive' });
+    },
   });
 
   const { mutate: removeDraft } = useMutation({
@@ -53,6 +59,9 @@ export default function VaultPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['vault-drafts'] });
       toast({ title: 'Draft removed' });
+    },
+    onError: (err) => {
+      toast({ title: 'Delete failed', description: (err as Error).message, variant: 'destructive' });
     },
   });
 

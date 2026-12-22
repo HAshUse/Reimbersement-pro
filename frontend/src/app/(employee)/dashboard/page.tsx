@@ -76,7 +76,7 @@ export default function EmployeeDashboard() {
     queryFn: () => api.getActiveWindow(),
   });
 
-  const { data: claims } = useQuery({
+  const { data: claims, isError: claimsError } = useQuery({
     queryKey: ['my-claims'],
     queryFn: () => api.getClaims({ isDraft: 'false' }),
   });
@@ -172,7 +172,11 @@ export default function EmployeeDashboard() {
             </Link>
           </div>
 
-          {!claims || claims.length === 0 ? (
+          {claimsError ? (
+            <div className="p-12 text-center text-red-600 text-sm">
+              Could not load your claims. Please refresh or sign in again.
+            </div>
+          ) : !claims || claims.length === 0 ? (
             <div className="p-12 text-center">
               <ClipboardList className="w-10 h-10 text-slate-300 mx-auto mb-3" aria-hidden="true" />
               <p className="text-slate-600 font-medium">No claims submitted yet</p>

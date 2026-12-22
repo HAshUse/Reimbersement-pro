@@ -4,6 +4,7 @@ import { Decimal } from '@prisma/client/runtime/library';
 import prisma from '../lib/prisma';
 import { demoStore, isDemoMode } from '../lib/demoStore';
 import { authenticate, requireAdmin, AuthRequest } from '../middleware/auth';
+import { createSignedReceiptUrl } from '../lib/storage';
 
 const router = Router();
 router.use(authenticate);
@@ -57,10 +58,25 @@ const batchClaimsSchema = z.object({
   claims: z.array(createClaimSchema).min(1).max(20),
 });
 
+const listClaimsQuerySchema = z.object({
+  status: z.enum(['DRAFT', 'SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED', 'PAID']).optional(),
+  category: z.enum(['TRAVEL', 'FOOD', 'STATIONERY', 'ELECTRONICS', 'ACCOMMODATION', 'MEDICAL', 'OTHER']).optional(),
+  windowId: z.string().min(1).optional(),
+  isDraft: z.enum(['true', 'false']).optional(),
+});
+
 // GET /api/claims - List claims (employee sees own, admin sees all)
 router.get('/', async (req: AuthRequest, res: Response) => {
   try {
-    const { status, category, windowId, isDraft } = req.query;
+    const parsedQuery = listClaimsQuerySchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      res.status(400).json({ error: 'Invalid query filters', details: parsedQuery.error.errors });
+      return;
+    }
+    const { status, category, windowId, isDraft } = parsedQuery.data;
+    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const withFreshReceiptUrl = <T extends { receiptKey?: string | null; receiptUrl?: string | null }>(claim: T): T =>
+      claim.receiptKey ? { ...claim, receiptUrl: createSignedReceiptUrl(claim.receiptKey, baseUrl) } : claim;
 
     if (isDemoMode()) {
       let list = [...demoStore.claims];
@@ -74,16 +90,17 @@ router.get('/', async (req: AuthRequest, res: Response) => {
 
       const enriched = list
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, 200)
         .map((c) => {
           const emp = demoStore.users.find((u) => u.id === c.employeeId);
           const win = demoStore.windows.find((w) => w.id === c.windowId);
           const rev = demoStore.users.find((u) => u.id === c.reviewedById);
-          return {
+          return withFreshReceiptUrl({
             ...c,
             employee: emp ? { id: emp.id, name: emp.name, email: emp.email, department: emp.department } : undefined,
             window: win ? { id: win.id, label: win.label, startDate: win.startDate, endDate: win.endDate } : undefined,
             reviewedBy: rev ? { id: rev.id, name: rev.name } : undefined,
-          };
+          });
         });
       res.json(enriched);
       return;
@@ -109,9 +126,10 @@ router.get('/', async (req: AuthRequest, res: Response) => {
         reviewedBy: { select: { id: true, name: true } },
       },
       orderBy: { createdAt: 'desc' },
+      take: 200,
     });
 
-    res.json(claims);
+    res.json(claims.map(withFreshReceiptUrl));
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch claims' });
   }

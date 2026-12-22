@@ -73,6 +73,7 @@ export default function BatchUploadPage() {
   const [previewRow, setPreviewRow] = useState<BatchRow | null>(null);
   const activeWorkers = useRef(0);
   const queueRef = useRef<string[]>([]);
+  const fileMapRef = useRef<Map<string, File>>(new Map());
 
   const { data: activeWindow } = useQuery({
     queryKey: ['active-window'],
@@ -138,15 +139,16 @@ export default function BatchUploadPage() {
     }
   };
 
-  const pumpQueue = (fileMap: Map<string, File>) => {
+  const pumpQueue = () => {
     while (activeWorkers.current < CONCURRENCY && queueRef.current.length > 0) {
       const nextId = queueRef.current.shift()!;
-      const file = fileMap.get(nextId);
+      const file = fileMapRef.current.get(nextId);
       if (!file) continue;
       activeWorkers.current++;
       processOneRow(nextId, file).finally(() => {
         activeWorkers.current--;
-        pumpQueue(fileMap);
+        fileMapRef.current.delete(nextId);
+        pumpQueue();
       });
     }
   };
@@ -160,7 +162,6 @@ export default function BatchUploadPage() {
     }
 
     const accepted = incoming.slice(0, availableSlots);
-    const fileMap = new Map<string, File>();
     const newRows: BatchRow[] = [];
 
     for (const file of accepted) {
@@ -190,20 +191,20 @@ export default function BatchUploadPage() {
       });
 
       if (!invalidSize && !invalidType) {
-        fileMap.set(id, file);
+        fileMapRef.current.set(id, file);
         queueRef.current.push(id);
       }
     }
 
     setRows((prev) => [...prev, ...newRows]);
-    pumpQueue(fileMap);
+    pumpQueue();
   };
 
   const retryRow = (row: BatchRow) => {
     setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, status: 'reading', errorMessage: undefined } : r)));
-    const fileMap = new Map<string, File>([[row.id, row.file]]);
+    fileMapRef.current.set(row.id, row.file);
     queueRef.current.push(row.id);
-    pumpQueue(fileMap);
+    pumpQueue();
   };
 
   const updateRow = (id: string, patch: Partial<BatchRow>) => {
@@ -211,7 +212,12 @@ export default function BatchUploadPage() {
   };
 
   const deleteRow = (id: string) => {
-    setRows((prev) => prev.filter((r) => r.id !== id));
+    fileMapRef.current.delete(id);
+    setRows((prev) => {
+      const target = prev.find((r) => r.id === id);
+      if (target?.localUrl) URL.revokeObjectURL(target.localUrl);
+      return prev.filter((r) => r.id !== id);
+    });
   };
 
   const { mutate: submitBatch, isPending: isSaving } = useMutation({
@@ -616,7 +622,16 @@ export default function BatchUploadPage() {
         {/* Primary Action Bar */}
         {rows.length > 0 && (
           <div className="flex items-center justify-end gap-3 pt-2">
-            <Button variant="outline" onClick={() => setRows([])} disabled={isSaving}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                rows.forEach((r) => { if (r.localUrl) URL.revokeObjectURL(r.localUrl); });
+                fileMapRef.current.clear();
+                queueRef.current = [];
+                setRows([]);
+              }}
+              disabled={isSaving}
+            >
               Clear all
             </Button>
             <Button

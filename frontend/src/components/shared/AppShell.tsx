@@ -21,6 +21,8 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 
@@ -52,10 +54,16 @@ interface AppShellProps {
   unreadCount?: number;
 }
 
-export function AppShell({ children, unreadCount = 0 }: AppShellProps) {
+export function AppShell({ children, unreadCount }: AppShellProps) {
   const { data: session } = useSession();
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { data: notifsData } = useQuery({
+    queryKey: ['notifications'],
+    queryFn: () => api.getNotifications(),
+    enabled: Boolean(session?.user),
+  });
+  const badgeCount = unreadCount ?? notifsData?.unreadCount ?? 0;
   const isAdmin = (session?.user as { role?: string } | undefined)?.role === 'ADMIN';
   const navItems = isAdmin ? adminNav : employeeNav;
 
@@ -177,13 +185,13 @@ export function AppShell({ children, unreadCount = 0 }: AppShellProps) {
             <Link
               href="/notifications"
               title="Notifications"
-              aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`}
+              aria-label={`Notifications${badgeCount > 0 ? ` (${badgeCount} unread)` : ''}`}
               className="relative p-2 rounded-lg text-slate-600 hover:bg-slate-100 min-w-[44px] min-h-[44px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             >
               <Bell className="w-5 h-5" />
-              {unreadCount > 0 && (
+              {badgeCount > 0 && (
                 <span className="absolute top-1.5 right-1.5 h-4 min-w-[16px] px-1 rounded-full bg-red-600 text-white text-[10px] flex items-center justify-center font-semibold">
-                  {unreadCount > 9 ? '9+' : unreadCount}
+                  {badgeCount > 9 ? '9+' : badgeCount}
                 </span>
               )}
             </Link>

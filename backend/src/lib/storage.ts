@@ -93,8 +93,9 @@ export function computeFileHash(buffer: Buffer): string {
 }
 
 function signKey(key: string, expires: number): string {
+  const secret = process.env.RECEIPT_SIGNING_SECRET || config.jwtSecret;
   return crypto
-    .createHmac('sha256', config.jwtSecret)
+    .createHmac('sha256', secret)
     .update(`${key}:${expires}`)
     .digest('hex');
 }

@@ -112,6 +112,9 @@ export default function AdminDashboard() {
         description: res?.skippedFlagged ? `${res.skippedFlagged} flagged claim(s) skipped — review with a note.` : undefined,
       });
     },
+    onError: (err) => {
+      toast({ title: 'Bulk approve failed', description: (err as Error).message, variant: 'destructive' });
+    },
   });
 
   const { mutate: closeWindow } = useMutation({
@@ -278,6 +281,10 @@ export default function AdminDashboard() {
                     <input
                       type="checkbox"
                       aria-label="Select all submitted unflagged claims"
+                      checked={(() => {
+                        const selectable = filteredClaims.filter((c) => c.status === 'SUBMITTED' && !c.isFlagged);
+                        return selectable.length > 0 && selectable.every((c) => selectedIds.includes(c.id));
+                      })()}
                       onChange={(e) =>
                         setSelectedIds(
                           e.target.checked

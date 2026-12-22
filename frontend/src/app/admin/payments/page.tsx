@@ -6,10 +6,12 @@ import { AppShell } from '@/components/shared/AppShell';
 import { api } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { useToast } from '@/components/ui/use-toast';
 import { Banknote, CheckCircle2, FileText, FolderOpen, Printer, Users, X } from 'lucide-react';
 
 export default function PaymentsPage() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [selectedEmployees, setSelectedEmployees] = useState<string[]>([]);
   const [paymentRef, setPaymentRef] = useState('');
   const [processedResult, setProcessedResult] = useState<{ processed: number } | null>(null);
@@ -39,6 +41,9 @@ export default function PaymentsPage() {
       setSelectedEmployees([]);
       queryClient.invalidateQueries({ queryKey: ['payment-summary'] });
       queryClient.invalidateQueries({ queryKey: ['admin-claims'] });
+    },
+    onError: (err) => {
+      toast({ title: 'Payment failed', description: (err as Error).message, variant: 'destructive' });
     },
   });
 
