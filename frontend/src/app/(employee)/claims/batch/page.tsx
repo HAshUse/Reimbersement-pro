@@ -70,6 +70,7 @@ export default function BatchUploadPage() {
 
   const [rows, setRows] = useState<BatchRow[]>([]);
   const [isDragging, setIsDragging] = useState(false);
+  const [limitError, setLimitError] = useState<string | null>(null);
   const [previewRow, setPreviewRow] = useState<BatchRow | null>(null);
   const activeWorkers = useRef(0);
   const queueRef = useRef<string[]>([]);
@@ -157,11 +158,21 @@ export default function BatchUploadPage() {
     const incoming = Array.from(fileList);
     const availableSlots = MAX_FILES - rows.length;
     if (availableSlots <= 0) {
-      toast({ title: 'Limit reached', description: `Maximum ${MAX_FILES} receipts per batch.`, variant: 'destructive' });
+      const msg = `Maximum ${MAX_FILES} receipts per batch. Submit or remove files before adding more.`;
+      setLimitError(msg);
+      toast({ title: 'Batch limit reached', description: msg, variant: 'destructive' });
       return;
     }
 
     const accepted = incoming.slice(0, availableSlots);
+    const skipped = incoming.length - accepted.length;
+    if (skipped > 0) {
+      const msg = `Batch limit is ${MAX_FILES} receipts — added ${accepted.length} and skipped ${skipped}.`;
+      setLimitError(msg);
+      toast({ title: 'Batch limit reached', description: msg, variant: 'destructive' });
+    } else {
+      setLimitError(null);
+    }
     const newRows: BatchRow[] = [];
 
     for (const file of accepted) {
@@ -213,6 +224,7 @@ export default function BatchUploadPage() {
 
   const deleteRow = (id: string) => {
     fileMapRef.current.delete(id);
+    setLimitError(null);
     setRows((prev) => {
       const target = prev.find((r) => r.id === id);
       if (target?.localUrl) URL.revokeObjectURL(target.localUrl);
@@ -323,6 +335,23 @@ export default function BatchUploadPage() {
             }}
           />
         </div>
+
+        {limitError && (
+          <div role="alert" className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 flex items-center justify-between gap-3 text-sm text-rose-800">
+            <span className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" aria-hidden="true" />
+              {limitError}
+            </span>
+            <button
+              type="button"
+              aria-label="Dismiss limit error"
+              onClick={() => setLimitError(null)}
+              className="p-1 rounded hover:bg-rose-100"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
 
         {/* Summary Bar */}
         {rows.length > 0 && (
@@ -628,6 +657,7 @@ export default function BatchUploadPage() {
                 rows.forEach((r) => { if (r.localUrl) URL.revokeObjectURL(r.localUrl); });
                 fileMapRef.current.clear();
                 queueRef.current = [];
+                setLimitError(null);
                 setRows([]);
               }}
               disabled={isSaving}
