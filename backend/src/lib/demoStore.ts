@@ -70,7 +70,7 @@ export interface DemoNotification {
 }
 
 export const isDemoMode = (): boolean =>
-  process.env.DEMO_MODE === 'true' || !process.env.DATABASE_URL;
+  process.env.DEMO_MODE === 'true';
 
 const now = new Date();
 const daysAgo = (d: number) => new Date(now.getTime() - d * 86400000).toISOString();

@@ -3,7 +3,7 @@ import express from 'express';
 import http from 'http';
 import jwt from 'jsonwebtoken';
 import { config } from './lib/config';
-import { demoStore } from './lib/demoStore';
+import { demoStore, isDemoMode } from './lib/demoStore';
 import authRoutes from './routes/auth';
 import claimsRoutes from './routes/claims';
 import limitsRoutes from './routes/limits';
@@ -71,6 +71,77 @@ async function runSecurityTests() {
     assert.strictEqual(adminPutLimit.status, 200);
     const putData = (await adminPutLimit.json()) as { monthlyLimit: number };
     assert.strictEqual(putData.monthlyLimit, 12500);
+
+    // 5. Missing DATABASE_URL must NOT enable demo mode when DEMO_MODE is unset
+    const savedDemo = process.env.DEMO_MODE;
+    const savedDb = process.env.DATABASE_URL;
+    delete process.env.DEMO_MODE;
+    delete process.env.DATABASE_URL;
+    assert.strictEqual(isDemoMode(), false, 'Expected isDemoMode() to be false without DEMO_MODE=true');
+    process.env.DEMO_MODE = savedDemo;
+    if (savedDb !== undefined) process.env.DATABASE_URL = savedDb;
+
+    // 6. Reject javascript: receiptUrl and foreign receiptKey
+    const xssClaim = await fetch(`${base}/api/claims`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${empToken}` },
+      body: JSON.stringify({
+        expenseDate: new Date().toISOString(),
+        category: 'FOOD',
+        description: 'Bad URL test',
+        amount: 100,
+        receiptUrl: 'javascript:alert(1)',
+        isDraftVault: true,
+      }),
+    });
+    assert.strictEqual(xssClaim.status, 400, 'Expected 400 for javascript: receiptUrl');
+
+    const foreignKeyClaim = await fetch(`${base}/api/claims`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${empToken}` },
+      body: JSON.stringify({
+        expenseDate: new Date().toISOString(),
+        category: 'FOOD',
+        description: 'Foreign key test',
+        amount: 100,
+        receiptKey: 'user-emp-2_fake.pdf',
+        isDraftVault: true,
+      }),
+    });
+    assert.strictEqual(foreignKeyClaim.status, 403, 'Expected 403 for foreign receiptKey');
+
+    // 7. Block DRAFT -> APPROVED transition
+    const draftClaim = demoStore.claims.find((c) => c.status === 'DRAFT')!;
+    const draftApprove = await fetch(`${base}/api/claims/${draftClaim.id}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ status: 'APPROVED' }),
+    });
+    assert.strictEqual(draftApprove.status, 400, 'Expected 400 when approving a DRAFT claim');
+
+    // 8. Validate bulk-approve rejects non-string IDs
+    const badBulk = await fetch(`${base}/api/claims/bulk-approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ claimIds: [123] }),
+    });
+    assert.strictEqual(badBulk.status, 400, 'Expected 400 for invalid bulk-approve IDs');
+
+    // 9. Batch split across FOOD limit (5000) flags the claim that pushes over the cap
+    const batchRes = await fetch(`${base}/api/claims/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${empToken}` },
+      body: JSON.stringify({
+        mode: 'DRAFT',
+        claims: [
+          { expenseDate: new Date().toISOString(), category: 'FOOD', description: 'Split 1', amount: 3000 },
+          { expenseDate: new Date().toISOString(), category: 'FOOD', description: 'Split 2', amount: 3000 },
+        ],
+      }),
+    });
+    assert.strictEqual(batchRes.status, 201);
+    const batchData = (await batchRes.json()) as { claims: Array<{ isFlagged: boolean }> };
+    assert.strictEqual(batchData.claims[1].isFlagged, true, 'Expected second split claim to be flagged over monthly limit');
 
     console.log('✅ Security & business-rule tests passed.');
   } finally {

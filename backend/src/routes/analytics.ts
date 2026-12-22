@@ -136,15 +136,15 @@ router.get('/top-spenders', async (_req, res: Response) => {
       take: 10,
     });
 
-    const withUsers = await Promise.all(
-      data.map(async (d) => {
-        const user = await prisma.user.findUnique({
-          where: { id: d.employeeId },
-          select: { id: true, name: true, email: true, department: true },
-        });
-        return { user, total: d._sum.amount || 0 };
-      })
-    );
+    const users = await prisma.user.findMany({
+      where: { id: { in: data.map((d) => d.employeeId) } },
+      select: { id: true, name: true, email: true, department: true },
+    });
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const withUsers = data.map((d) => ({
+      user: userMap.get(d.employeeId) || null,
+      total: d._sum.amount || 0,
+    }));
 
     res.json(withUsers);
   } catch (error) {

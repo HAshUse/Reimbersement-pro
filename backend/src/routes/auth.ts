@@ -41,6 +41,9 @@ router.post('/google', async (req, res: Response) => {
           role: userCount === 0 ? 'ADMIN' : 'EMPLOYEE',
         },
       });
+    } else if (!user.isActive) {
+      res.status(403).json({ error: 'Account is deactivated' });
+      return;
     }
 
     // Generate JWT tokens

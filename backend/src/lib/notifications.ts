@@ -8,6 +8,9 @@ interface PaymentEmailParams {
   windowLabel: string;
 }
 
+const escapeHtml = (s: string): string =>
+  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+
 export async function sendPaymentEmail({ to, name, amount, breakdown, windowLabel }: PaymentEmailParams): Promise<void> {
   if (!process.env.RESEND_API_KEY) {
     console.log('[Email] RESEND_API_KEY not set, skipping email notification');
@@ -17,7 +20,7 @@ export async function sendPaymentEmail({ to, name, amount, breakdown, windowLabe
   const resend = new Resend(process.env.RESEND_API_KEY);
 
   const breakdownHtml = Object.entries(breakdown)
-    .map(([cat, amt]) => `<li style="margin: 4px 0;"><strong>${cat}:</strong> ₹${amt.toLocaleString('en-IN')}</li>`)
+    .map(([cat, amt]) => `<li style="margin: 4px 0;"><strong>${escapeHtml(cat)}:</strong> ₹${amt.toLocaleString('en-IN')}</li>`)
     .join('');
 
   const { error } = await resend.emails.send({
@@ -34,8 +37,8 @@ export async function sendPaymentEmail({ to, name, amount, breakdown, windowLabe
         </div>
         <div style="background: white; padding: 32px; border-radius: 0 0 12px 12px; border: 1px solid #e5e7eb; border-top: none;">
           <h2 style="color: #059669; margin: 0 0 16px;">🎉 Payment Credited!</h2>
-          <p>Hi <strong>${name}</strong>,</p>
-          <p>Your expense reimbursement for <strong>${windowLabel}</strong> has been processed.</p>
+          <p>Hi <strong>${escapeHtml(name)}</strong>,</p>
+          <p>Your expense reimbursement for <strong>${escapeHtml(windowLabel)}</strong> has been processed.</p>
           
           <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 20px; margin: 20px 0; text-align: center;">
             <p style="margin: 0; font-size: 14px; color: #6b7280;">Total Credited</p>

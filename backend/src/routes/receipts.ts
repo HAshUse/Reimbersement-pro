@@ -185,11 +185,32 @@ router.post('/extract-drive', authenticate, extractLimiter, async (req: AuthRequ
       return;
     }
 
-    const arrayBuf = await driveRes.arrayBuffer();
-    if (arrayBuf.byteLength > MAX_RECEIPT_BYTES) {
+    const contentLength = Number(driveRes.headers.get('content-length') || '0');
+    if (contentLength > MAX_RECEIPT_BYTES) {
       res.status(400).json({ error: 'Drive file exceeds the 10 MB limit.' });
       return;
     }
+
+    // Stream with a hard byte cap so chunked/oversized responses cannot OOM the server
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    const reader = driveRes.body?.getReader();
+    if (!reader) {
+      res.status(400).json({ error: 'Empty response from Google Drive.' });
+      return;
+    }
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_RECEIPT_BYTES) {
+        await reader.cancel();
+        res.status(400).json({ error: 'Drive file exceeds the 10 MB limit.' });
+        return;
+      }
+      chunks.push(value);
+    }
+    const buffer = Buffer.concat(chunks);
 
     const disposition = driveRes.headers.get('content-disposition') || '';
     const nameMatch = disposition.match(/filename="?([^";]+)"?/i);
@@ -198,7 +219,7 @@ router.post('/extract-drive', authenticate, extractLimiter, async (req: AuthRequ
     await processReceiptBuffer({
       req,
       res,
-      buffer: Buffer.from(arrayBuf),
+      buffer,
       originalName,
       invalidTypeMessage: 'Could not read a valid JPG, PNG, or PDF from that Drive link. Ensure sharing is set to "Anyone with the link".',
     });

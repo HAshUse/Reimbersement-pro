@@ -169,24 +169,27 @@ router.post('/process', requireAdmin, async (req: AuthRequest, res: Response) =>
     const results = [];
 
     for (const employeeId of employeeIds) {
-      // Get all approved claims for this employee in the window
-      const claims = await prisma.claim.findMany({
-        where: { employeeId, windowId, status: 'APPROVED' },
-        include: { employee: true },
-      });
+      // Atomically claim APPROVED rows inside the transaction to prevent double payments
+      const txResult = await prisma.$transaction(async (tx) => {
+        const claims = await tx.claim.findMany({
+          where: { employeeId, windowId, status: 'APPROVED' },
+          include: { employee: true },
+        });
+        if (claims.length === 0) return null;
 
-      if (claims.length === 0) continue;
+        const claimIds = claims.map((c) => c.id);
+        const updated = await tx.claim.updateMany({
+          where: { id: { in: claimIds }, status: 'APPROVED' },
+          data: { status: 'PAID' },
+        });
+        if (updated.count !== claims.length) return null;
 
-      const totalAmount = claims.reduce((sum, c) => sum + Number(c.amount), 0);
-      const breakdown: Record<string, number> = {};
-      for (const c of claims) {
-        breakdown[c.category] = (breakdown[c.category] || 0) + Number(c.amount);
-      }
+        const totalAmount = claims.reduce((sum, c) => sum + Number(c.amount), 0);
+        const breakdown: Record<string, number> = {};
+        for (const c of claims) {
+          breakdown[c.category] = (breakdown[c.category] || 0) + Number(c.amount);
+        }
 
-      const employee = claims[0].employee;
-
-      // Atomically create payment, mark claims PAID, and insert in-app notification
-      const payment = await prisma.$transaction(async (tx) => {
         const created = await tx.payment.create({
           data: {
             windowId,
@@ -200,11 +203,6 @@ router.post('/process', requireAdmin, async (req: AuthRequest, res: Response) =>
           },
         });
 
-        await tx.claim.updateMany({
-          where: { employeeId, windowId, status: 'APPROVED' },
-          data: { status: 'PAID' },
-        });
-
         await tx.notification.create({
           data: {
             userId: employeeId,
@@ -214,8 +212,11 @@ router.post('/process', requireAdmin, async (req: AuthRequest, res: Response) =>
           },
         });
 
-        return created;
+        return { payment: created, employee: claims[0].employee, totalAmount, breakdown };
       });
+
+      if (!txResult) continue;
+      const { payment, employee, totalAmount, breakdown } = txResult;
 
       // Send email notification
       try {

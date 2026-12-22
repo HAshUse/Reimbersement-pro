@@ -8,13 +8,42 @@ import { authenticate, requireAdmin, AuthRequest } from '../middleware/auth';
 const router = Router();
 router.use(authenticate);
 
+const safeReceiptUrl = z
+  .string()
+  .url()
+  .refine((u) => {
+    try {
+      const p = new URL(u).protocol;
+      return p === 'http:' || p === 'https:';
+    } catch {
+      return false;
+    }
+  }, 'Receipt URL must use http or https')
+  .optional();
+
+function ownsReceiptKey(key: string | undefined, userId: string): boolean {
+  if (!key) return true;
+  const safeUser = userId.replace(/[^a-zA-Z0-9_-]/g, '');
+  return key.startsWith(`${safeUser}_`) && !key.includes('/') && !key.includes('..');
+}
+
+const ALLOWED_STATUS_TRANSITIONS: Record<string, string[]> = {
+  SUBMITTED: ['UNDER_REVIEW', 'APPROVED', 'REJECTED'],
+  UNDER_REVIEW: ['APPROVED', 'REJECTED'],
+  APPROVED: ['PAID', 'REJECTED'],
+};
+
+const bulkApproveSchema = z.object({
+  claimIds: z.array(z.string().min(1)).min(1).max(100),
+});
+
 const createClaimSchema = z.object({
   expenseDate: z.string(),
   category: z.enum(['TRAVEL', 'FOOD', 'STATIONERY', 'ELECTRONICS', 'ACCOMMODATION', 'MEDICAL', 'OTHER']),
   description: z.string().min(1).max(500),
   remarks: z.string().optional(),
   amount: z.number().positive(),
-  receiptUrl: z.string().optional(),
+  receiptUrl: safeReceiptUrl,
   receiptKey: z.string().optional(),
   isDraftVault: z.boolean().optional().default(false),
   windowId: z.string().optional(),
@@ -127,6 +156,10 @@ router.get('/summary', async (req: AuthRequest, res: Response) => {
 router.post('/', async (req: AuthRequest, res: Response) => {
   try {
     const data = createClaimSchema.parse(req.body);
+    if (!ownsReceiptKey(data.receiptKey, req.user!.id)) {
+      res.status(403).json({ error: 'Invalid receipt key for this user' });
+      return;
+    }
 
     if (isDemoMode()) {
       const now = new Date();
@@ -141,7 +174,7 @@ router.post('/', async (req: AuthRequest, res: Response) => {
       const newClaim = {
         id: `claim-${Date.now()}`,
         employeeId: req.user!.id,
-        windowId: data.isDraftVault ? null : (data.windowId || activeWindow?.id || null),
+        windowId: data.isDraftVault ? null : (activeWindow?.id || null),
         expenseDate: new Date(data.expenseDate).toISOString(),
         category: data.category,
         description: data.description,
@@ -212,7 +245,7 @@ router.post('/', async (req: AuthRequest, res: Response) => {
     const claim = await prisma.claim.create({
       data: {
         employeeId: req.user!.id,
-        windowId: data.isDraftVault ? null : (data.windowId || activeWindowId),
+        windowId: data.isDraftVault ? null : activeWindowId,
         expenseDate: new Date(data.expenseDate),
         category: data.category as never,
         description: data.description,
@@ -259,6 +292,10 @@ router.patch('/:id/status', requireAdmin, async (req: AuthRequest, res: Response
         res.status(404).json({ error: 'Claim not found' });
         return;
       }
+      if (!ALLOWED_STATUS_TRANSITIONS[claim.status]?.includes(status)) {
+        res.status(400).json({ error: `Cannot transition claim from ${claim.status} to ${status}` });
+        return;
+      }
       if (status === 'APPROVED' && claim.isFlagged && !String(adminNotes || '').trim()) {
         res.status(400).json({ error: 'Admin note is required before approving an over-limit flagged claim.' });
         return;
@@ -286,9 +323,13 @@ router.patch('/:id/status', requireAdmin, async (req: AuthRequest, res: Response
       return;
     }
 
-    const existing = await prisma.claim.findUnique({ where: { id }, select: { isFlagged: true } });
+    const existing = await prisma.claim.findUnique({ where: { id }, select: { isFlagged: true, status: true } });
     if (!existing) {
       res.status(404).json({ error: 'Claim not found' });
+      return;
+    }
+    if (!ALLOWED_STATUS_TRANSITIONS[existing.status]?.includes(status)) {
+      res.status(400).json({ error: `Cannot transition claim from ${existing.status} to ${status}` });
       return;
     }
     if (status === 'APPROVED' && existing.isFlagged && !String(adminNotes || '').trim()) {
@@ -335,11 +376,12 @@ router.patch('/:id/status', requireAdmin, async (req: AuthRequest, res: Response
 // POST /api/claims/bulk-approve - Admin: bulk approve
 router.post('/bulk-approve', requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
-    const { claimIds } = req.body;
-    if (!Array.isArray(claimIds) || claimIds.length === 0) {
-      res.status(400).json({ error: 'claimIds array required' });
+    const parsed = bulkApproveSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'claimIds must be an array of 1 to 100 claim IDs' });
       return;
     }
+    const { claimIds } = parsed.data;
 
     if (isDemoMode()) {
       let count = 0;
@@ -433,6 +475,10 @@ router.post('/transfer-drafts', authenticate, async (req: AuthRequest, res: Resp
 router.post('/batch', async (req: AuthRequest, res: Response) => {
   try {
     const { mode, claims } = batchClaimsSchema.parse(req.body);
+    if (claims.some((c) => !ownsReceiptKey(c.receiptKey, req.user!.id))) {
+      res.status(403).json({ error: 'Invalid receipt key for this user' });
+      return;
+    }
     const isDraft = mode === 'DRAFT';
 
     if (isDemoMode()) {
@@ -443,9 +489,25 @@ router.post('/batch', async (req: AuthRequest, res: Response) => {
         return;
       }
 
+      const monthStart = new Date();
+      monthStart.setDate(1);
+      monthStart.setHours(0, 0, 0, 0);
+      const runningTotals = new Map<string, number>();
+      for (const existing of demoStore.claims) {
+        if (
+          existing.employeeId === req.user!.id &&
+          new Date(existing.createdAt) >= monthStart &&
+          !['REJECTED', 'DRAFT'].includes(existing.status)
+        ) {
+          runningTotals.set(existing.category, (runningTotals.get(existing.category) || 0) + existing.amount);
+        }
+      }
+
       const nowIso = new Date().toISOString();
       const created = claims.map((c, idx) => {
         const limit = demoStore.spendingLimits.find((l) => l.category === c.category);
+        const nextTotal = (runningTotals.get(c.category) || 0) + c.amount;
+        runningTotals.set(c.category, nextTotal);
         return {
           id: `claim-${Date.now()}-${idx}`,
           employeeId: req.user!.id,
@@ -459,7 +521,7 @@ router.post('/batch', async (req: AuthRequest, res: Response) => {
           receiptKey: c.receiptKey,
           status: (isDraft ? 'DRAFT' : 'SUBMITTED') as 'DRAFT' | 'SUBMITTED',
           isDraftVault: isDraft,
-          isFlagged: limit ? c.amount > limit.monthlyLimit : false,
+          isFlagged: limit ? nextTotal > limit.monthlyLimit : false,
           aiExtracted: c.aiExtracted ?? false,
           aiConfidence: c.aiConfidence ?? null,
           fileHash: c.fileHash ?? null,
@@ -482,17 +544,37 @@ router.post('/batch', async (req: AuthRequest, res: Response) => {
       return;
     }
 
-    const limits = await prisma.spendingLimit.findMany({ orderBy: { createdAt: 'desc' } });
+    const monthStart = new Date();
+    monthStart.setDate(1);
+    monthStart.setHours(0, 0, 0, 0);
+
+    const [limits, monthlyByCat] = await Promise.all([
+      prisma.spendingLimit.findMany({ orderBy: { createdAt: 'desc' } }),
+      prisma.claim.groupBy({
+        by: ['category'],
+        where: {
+          employeeId: req.user!.id,
+          createdAt: { gte: monthStart },
+          status: { notIn: ['REJECTED', 'DRAFT'] },
+        },
+        _sum: { amount: true },
+      }),
+    ]);
     const limitByCategory = new Map<string, number>();
     for (const l of limits) {
       if (!limitByCategory.has(l.category)) {
         limitByCategory.set(l.category, Number(l.monthlyLimit));
       }
     }
+    const runningTotals = new Map<string, number>(
+      monthlyByCat.map((m) => [m.category, Number(m._sum.amount || 0)])
+    );
 
     const created = await prisma.$transaction(
       claims.map((c) => {
         const cap = limitByCategory.get(c.category);
+        const nextTotal = (runningTotals.get(c.category) || 0) + c.amount;
+        runningTotals.set(c.category, nextTotal);
         return prisma.claim.create({
           data: {
             employeeId: req.user!.id,
@@ -505,7 +587,7 @@ router.post('/batch', async (req: AuthRequest, res: Response) => {
             receiptUrl: c.receiptUrl,
             receiptKey: c.receiptKey,
             isDraftVault: isDraft,
-            isFlagged: cap !== undefined ? c.amount > cap : false,
+            isFlagged: cap !== undefined ? nextTotal > cap : false,
             status: isDraft ? 'DRAFT' : 'SUBMITTED',
             aiExtracted: c.aiExtracted ?? false,
             aiConfidence: c.aiConfidence ? (c.aiConfidence as never) : undefined,

@@ -26,6 +26,7 @@ async function runUnitChecks() {
   // 3. Demo extractor (no API key + DEMO_MODE=true)
   process.env.DEMO_MODE = 'true';
   delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.GEMINI_API_KEY;
   const ex1 = await extractReceipt({ buffer: pdfBuf, mimeType: 'application/pdf', fileName: 'uber-invoice.pdf' });
   assert.strictEqual(ex1.category, 'Travel');
   assert.ok(ex1.amount && ex1.amount > 0);

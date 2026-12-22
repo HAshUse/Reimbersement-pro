@@ -113,6 +113,47 @@ function parseJsonFromModelText(text: string): z.infer<typeof rawExtractionSchem
   return rawExtractionSchema.parse(parsed);
 }
 
+async function callGeminiVision(buffer: Buffer, mimeType: SupportedMime): Promise<string> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY not configured');
+  }
+
+  const configured = process.env.RECEIPT_MODEL;
+  const model = configured && configured.startsWith('gemini') ? configured : 'gemini-3.5-flash-lite';
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      contents: [
+        {
+          parts: [
+            { inlineData: { mimeType, data: buffer.toString('base64') } },
+            { text: EXTRACTION_PROMPT },
+          ],
+        },
+      ],
+      generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 512 },
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Gemini API error: ${res.status}`);
+  }
+
+  const json = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const textBlock = json.candidates?.[0]?.content?.parts?.find((p) => p.text)?.text;
+  if (!textBlock) {
+    throw new Error('Empty response from vision model');
+  }
+  return textBlock;
+}
+
 async function callAnthropicVision(buffer: Buffer, mimeType: SupportedMime): Promise<string> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
@@ -240,19 +281,24 @@ export async function extractReceipt(file: {
   fileName?: string;
 }): Promise<ReceiptExtraction> {
   const isDemo = process.env.DEMO_MODE === 'true';
-  const hasApiKey = Boolean(process.env.ANTHROPIC_API_KEY);
+  const callModel = process.env.GEMINI_API_KEY
+    ? callGeminiVision
+    : process.env.ANTHROPIC_API_KEY
+      ? callAnthropicVision
+      : null;
 
-  if (isDemo && !hasApiKey) {
-    return buildDemoMock(file.fileName || 'receipt');
+  if (!callModel) {
+    if (isDemo) return buildDemoMock(file.fileName || 'receipt');
+    throw new Error('Neither GEMINI_API_KEY nor ANTHROPIC_API_KEY is configured');
   }
 
   try {
-    const rawText = await callAnthropicVision(file.buffer, file.mimeType);
+    const rawText = await callModel(file.buffer, file.mimeType);
     try {
       return sanitizeExtraction(parseJsonFromModelText(rawText));
     } catch {
       // Retry once on invalid JSON
-      const retryText = await callAnthropicVision(file.buffer, file.mimeType);
+      const retryText = await callModel(file.buffer, file.mimeType);
       return sanitizeExtraction(parseJsonFromModelText(retryText));
     }
   } catch (err) {
