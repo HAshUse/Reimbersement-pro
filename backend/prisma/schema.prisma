@@ -51,11 +51,12 @@ enum RecurrenceType {
 }
 
 model User {
-  id         String   @id @default(uuid())
-  googleId   String   @unique @map("google_id")
-  name       String
-  email      String   @unique
-  image      String?
+  id           String   @id @default(uuid())
+  googleId     String?  @unique @map("google_id")
+  name         String
+  email        String   @unique
+  passwordHash String?  @map("password_hash")
+  image        String?
   phone      String?
   role       Role     @default(EMPLOYEE)
   department String?

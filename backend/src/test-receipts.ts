@@ -1,5 +1,13 @@
 import assert from 'assert';
-import { detectReceiptMime, computeFileHash, verifySignedReceiptUrl, createSignedReceiptUrl } from './lib/storage';
+import {
+  detectReceiptMime,
+  computeFileHash,
+  isSafeReceiptKey,
+  signReceiptHash,
+  verifyReceiptHash,
+  verifySignedReceiptUrl,
+  createSignedReceiptUrl,
+} from './lib/storage';
 import { extractReceipt } from './lib/receipt-extractor';
 
 async function runUnitChecks() {
@@ -14,7 +22,7 @@ async function runUnitChecks() {
   assert.strictEqual(detectReceiptMime(jpgBuf), 'image/jpeg');
   assert.strictEqual(detectReceiptMime(badBuf), null);
 
-  // 2. Signed URL verification
+  // 2. Signed URL verification (including UTF-8 multi-byte sig and unsafe keys)
   const url = createSignedReceiptUrl('user_test.pdf', 'http://localhost:3001');
   const parsed = new URL(url);
   const key = decodeURIComponent(parsed.pathname.split('/').pop()!);
@@ -22,21 +30,28 @@ async function runUnitChecks() {
   const sig = parsed.searchParams.get('sig')!;
   assert.strictEqual(verifySignedReceiptUrl(key, expires, sig), true);
   assert.strictEqual(verifySignedReceiptUrl(key, expires, '0'.repeat(sig.length)), false);
+  assert.strictEqual(verifySignedReceiptUrl(key, expires, 'é'.repeat(sig.length)), false);
+  assert.strictEqual(isSafeReceiptKey('../secret.pdf'), false);
+  assert.strictEqual(isSafeReceiptKey('user_test.html'), false);
+  assert.strictEqual(verifySignedReceiptUrl('../secret.pdf', expires, sig), false);
 
-  // 3. Demo extractor (no API key + DEMO_MODE=true)
-  process.env.DEMO_MODE = 'true';
+  // 3. Tamper-proof receipt hash signing
+  const hash = computeFileHash(pdfBuf);
+  const hashSig = signReceiptHash('user_test.pdf', hash);
+  assert.strictEqual(verifyReceiptHash('user_test.pdf', hash, hashSig), true);
+  assert.strictEqual(verifyReceiptHash('user_test.pdf', computeFileHash(pngBuf), hashSig), false);
+  assert.strictEqual(verifyReceiptHash('user_test.pdf', hash, 'é'.repeat(hashSig.length)), false);
+
+  // 4. Missing vision API keys must throw instead of mocking
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.GEMINI_API_KEY;
-  const ex1 = await extractReceipt({ buffer: pdfBuf, mimeType: 'application/pdf', fileName: 'uber-invoice.pdf' });
-  assert.strictEqual(ex1.category, 'Travel');
-  assert.ok(ex1.amount && ex1.amount > 0);
-  assert.ok(ex1.confidence.date < 0.7, 'Expected at least one low-confidence field for review UI');
+  await assert.rejects(
+    () => extractReceipt({ buffer: pdfBuf, mimeType: 'application/pdf' }),
+    /GEMINI_API_KEY|ANTHROPIC_API_KEY/
+  );
+  assert.ok(hash !== computeFileHash(pngBuf));
 
-  const ex2 = await extractReceipt({ buffer: pngBuf, mimeType: 'image/png', fileName: 'swiggy-receipt.png' });
-  assert.strictEqual(ex2.category, 'Food');
-  assert.ok(computeFileHash(pdfBuf) !== computeFileHash(pngBuf));
-
-  console.log('✅ Unit checks passed (magic bytes, signed URLs, demo extractor, SHA-256).');
+  console.log('✅ Unit checks passed (magic bytes, signed URLs, UTF-8 sig safety, hash signing, missing API key error).');
 }
 
 runUnitChecks().catch((err) => {

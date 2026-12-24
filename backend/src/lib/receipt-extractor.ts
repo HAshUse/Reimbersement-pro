@@ -44,7 +44,6 @@ export interface ReceiptExtraction {
     vendor: number;
     category: number;
   };
-  mocked?: boolean;
 }
 
 const EXTRACTION_PROMPT = `Extract expense receipt data and return ONLY valid JSON matching this exact schema (no markdown, no explanation):
@@ -67,13 +66,13 @@ function normalizeCategory(raw: string): ReceiptCategory {
 }
 
 function sanitizeExtraction(raw: z.infer<typeof rawExtractionSchema>): ReceiptExtraction {
-  // Reject non-positive or non-finite amounts
+  // Reject non-positive, non-finite, or DB-overflowing amounts (Decimal(10, 2))
   let amount: number | null = null;
-  if (typeof raw.amount === 'number' && Number.isFinite(raw.amount) && raw.amount > 0) {
+  if (typeof raw.amount === 'number' && Number.isFinite(raw.amount) && raw.amount > 0 && raw.amount <= 99_999_999.99) {
     amount = Math.round(raw.amount * 100) / 100;
   } else if (typeof raw.amount === 'string') {
     const parsed = Number(raw.amount.replace(/[^0-9.-]/g, ''));
-    if (Number.isFinite(parsed) && parsed > 0) {
+    if (Number.isFinite(parsed) && parsed > 0 && parsed <= 99_999_999.99) {
       amount = Math.round(parsed * 100) / 100;
     }
   }
@@ -199,78 +198,6 @@ async function callAnthropicVision(buffer: Buffer, mimeType: SupportedMime): Pro
   return textBlock;
 }
 
-function buildDemoMock(fileName: string): ReceiptExtraction {
-  const name = fileName.toLowerCase();
-  const today = new Date().toISOString().slice(0, 10);
-
-  if (name.includes('uber') || name.includes('ola') || name.includes('flight') || name.includes('cab')) {
-    return {
-      amount: 485,
-      currency: 'INR',
-      date: today,
-      vendor: name.includes('ola') ? 'Ola Cabs' : 'Uber India',
-      category: 'Travel',
-      // Deliberately set date confidence < 0.7 so the review UI is visible in demo
-      confidence: { amount: 0.94, date: 0.62, vendor: 0.91, category: 0.96 },
-      mocked: true,
-    };
-  }
-  if (name.includes('swiggy') || name.includes('zomato') || name.includes('food') || name.includes('lunch')) {
-    return {
-      amount: 640,
-      currency: 'INR',
-      date: today,
-      vendor: name.includes('zomato') ? 'Zomato' : 'Swiggy',
-      category: 'Food',
-      confidence: { amount: 0.92, date: 0.88, vendor: 0.65, category: 0.95 },
-      mocked: true,
-    };
-  }
-  if (name.includes('hotel') || name.includes('oyo') || name.includes('stay') || name.includes('taj')) {
-    return {
-      amount: 4250,
-      currency: 'INR',
-      date: today,
-      vendor: 'Taj Ginger Hotel',
-      category: 'Accommodation',
-      confidence: { amount: 0.64, date: 0.89, vendor: 0.85, category: 0.93 },
-      mocked: true,
-    };
-  }
-  if (name.includes('med') || name.includes('pharma') || name.includes('apollo')) {
-    return {
-      amount: 320,
-      currency: 'INR',
-      date: today,
-      vendor: 'Apollo Pharmacy',
-      category: 'Medical',
-      confidence: { amount: 0.91, date: 0.85, vendor: 0.61, category: 0.94 },
-      mocked: true,
-    };
-  }
-  if (name.includes('amazon') || name.includes('croma') || name.includes('usb') || name.includes('elec')) {
-    return {
-      amount: 1899,
-      currency: 'INR',
-      date: today,
-      vendor: 'Amazon India',
-      category: 'Electronics',
-      confidence: { amount: 0.95, date: 0.9, vendor: 0.88, category: 0.66 },
-      mocked: true,
-    };
-  }
-
-  return {
-    amount: 750,
-    currency: 'INR',
-    date: today,
-    vendor: 'Office Mart',
-    category: 'Stationery',
-    confidence: { amount: 0.86, date: 0.63, vendor: 0.78, category: 0.82 },
-    mocked: true,
-  };
-}
-
 /**
  * Extract structured receipt fields from an uploaded image or PDF.
  * Never logs receipt contents or extracted values.
@@ -278,9 +205,7 @@ function buildDemoMock(fileName: string): ReceiptExtraction {
 export async function extractReceipt(file: {
   buffer: Buffer;
   mimeType: SupportedMime;
-  fileName?: string;
 }): Promise<ReceiptExtraction> {
-  const isDemo = process.env.DEMO_MODE === 'true';
   const callModel = process.env.GEMINI_API_KEY
     ? callGeminiVision
     : process.env.ANTHROPIC_API_KEY
@@ -288,22 +213,17 @@ export async function extractReceipt(file: {
       : null;
 
   if (!callModel) {
-    if (isDemo) return buildDemoMock(file.fileName || 'receipt');
     throw new Error('Neither GEMINI_API_KEY nor ANTHROPIC_API_KEY is configured');
   }
 
+  const rawText = await callModel(file.buffer, file.mimeType);
   try {
-    const rawText = await callModel(file.buffer, file.mimeType);
-    try {
-      return sanitizeExtraction(parseJsonFromModelText(rawText));
-    } catch {
-      // Retry once on invalid JSON
+    return sanitizeExtraction(parseJsonFromModelText(rawText));
+  } catch (err) {
+    if (err instanceof SyntaxError || err instanceof z.ZodError) {
+      // Retry once only when the model returned invalid JSON/schema
       const retryText = await callModel(file.buffer, file.mimeType);
       return sanitizeExtraction(parseJsonFromModelText(retryText));
-    }
-  } catch (err) {
-    if (isDemo) {
-      return buildDemoMock(file.fileName || 'receipt');
     }
     throw err;
   }

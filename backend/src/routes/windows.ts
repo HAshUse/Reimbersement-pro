@@ -1,7 +1,6 @@
 import { Router, Response } from 'express';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
-import { demoStore, isDemoMode } from '../lib/demoStore';
 import { authenticate, requireAdmin, AuthRequest } from '../middleware/auth';
 
 const router = Router();
@@ -22,10 +21,6 @@ const windowSchema = z
 // GET /api/windows - Get all upload windows
 router.get('/', async (_req: AuthRequest, res: Response) => {
   try {
-    if (isDemoMode()) {
-      res.json(demoStore.windows);
-      return;
-    }
     const windows = await prisma.uploadWindow.findMany({
       orderBy: { startDate: 'desc' },
       include: {
@@ -44,11 +39,6 @@ router.get('/', async (_req: AuthRequest, res: Response) => {
 router.get('/active', async (_req, res: Response) => {
   try {
     const now = new Date();
-    if (isDemoMode()) {
-      const active = demoStore.windows.find((w) => w.isActive && new Date(w.endDate) >= now);
-      res.json(active || null);
-      return;
-    }
     const window = await prisma.uploadWindow.findFirst({
       where: { isActive: true, endDate: { gte: now } },
       orderBy: { startDate: 'desc' },
@@ -64,23 +54,6 @@ router.get('/active', async (_req, res: Response) => {
 router.post('/', requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const data = windowSchema.parse(req.body);
-
-    if (isDemoMode()) {
-      demoStore.windows.forEach((w) => { w.isActive = false; });
-      const newWin = {
-        id: `win-${Date.now()}`,
-        label: data.label,
-        startDate: new Date(data.startDate).toISOString(),
-        endDate: new Date(data.endDate).toISOString(),
-        isActive: true,
-        recurrenceType: data.recurrenceType,
-        createdById: req.user!.id,
-        createdAt: new Date().toISOString(),
-      };
-      demoStore.windows.unshift(newWin);
-      res.status(201).json(newWin);
-      return;
-    }
 
     // Deactivate any existing active window first
     await prisma.uploadWindow.updateMany({
@@ -127,16 +100,6 @@ router.post('/', requireAdmin, async (req: AuthRequest, res: Response) => {
 // PATCH /api/windows/:id/close - Admin: close an upload window
 router.patch('/:id/close', requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
-    if (isDemoMode()) {
-      const win = demoStore.windows.find((w) => w.id === req.params.id);
-      if (!win) {
-        res.status(404).json({ error: 'Window not found' });
-        return;
-      }
-      win.isActive = false;
-      res.json(win);
-      return;
-    }
     const window = await prisma.uploadWindow.update({
       where: { id: req.params.id },
       data: { isActive: false },

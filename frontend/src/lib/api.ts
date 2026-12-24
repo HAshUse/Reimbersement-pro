@@ -1,50 +1,27 @@
 // API client for communicating with the Express backend
 import { compressReceiptImage } from './image-compress';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+// All browser requests go through the same-origin /api/backend proxy, which attaches the JWT server-side
+const API_BASE = '/api/backend';
 
 class ApiClient {
   private baseUrl: string;
-  private token: string | null = null;
 
   constructor(baseUrl: string) {
     this.baseUrl = baseUrl;
-  }
-
-  setToken(token: string | null) {
-    this.token = token;
-    if (typeof window !== 'undefined') {
-      if (token) {
-        localStorage.setItem('access_token', token);
-      } else {
-        localStorage.removeItem('access_token');
-      }
-    }
-  }
-
-  getToken(): string | null {
-    if (this.token) return this.token;
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('access_token');
-    }
-    return null;
   }
 
   private async request<T>(
     endpoint: string,
     options: RequestInit = {}
   ): Promise<T> {
-    const token = this.getToken();
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...(options.headers as Record<string, string>),
     };
 
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
-    const response = await fetch(`${this.baseUrl}${endpoint}`, {
+    const apiPath = endpoint.startsWith('/api/') ? endpoint.slice(4) : endpoint;
+    const response = await fetch(`${this.baseUrl}${apiPath}`, {
       ...options,
       headers,
     });
@@ -58,13 +35,6 @@ class ApiClient {
   }
 
   // Auth
-  async demoLogin(role: 'EMPLOYEE' | 'ADMIN') {
-    return this.request<{ user: User; accessToken: string; refreshToken: string }>('/api/auth/demo', {
-      method: 'POST',
-      body: JSON.stringify({ role }),
-    });
-  }
-
   async getMe() {
     return this.request<User>('/api/auth/me');
   }
@@ -73,6 +43,11 @@ class ApiClient {
   async getClaims(params?: Record<string, string>) {
     const qs = params ? '?' + new URLSearchParams(params).toString() : '';
     return this.request<Claim[]>(`/api/claims${qs}`);
+  }
+
+  async getClaimsPaginated(params: Record<string, string>) {
+    const qs = '?' + new URLSearchParams(params).toString();
+    return this.request<PaginatedClaimsResponse>(`/api/claims${qs}`);
   }
 
   async getClaimsSummary() {
@@ -95,16 +70,15 @@ class ApiClient {
 
   async extractReceipt(file: File): Promise<ExtractReceiptResponse> {
     const compressed = await compressReceiptImage(file);
-    const token = this.getToken();
+    // Match Vercel's 4.5 MB serverless request body cap with a clear message instead of a raw 413
+    if (compressed.size > 4 * 1024 * 1024) {
+      throw new Error('File is larger than 4 MB after compression. Please upload a smaller PDF or image.');
+    }
     const formData = new FormData();
     formData.append('file', compressed);
 
-    const headers: Record<string, string> = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-
-    const response = await fetch(`${this.baseUrl}/api/receipts/extract`, {
+    const response = await fetch(`${this.baseUrl}/receipts/extract`, {
       method: 'POST',
-      headers,
       body: formData,
     });
 
@@ -240,11 +214,6 @@ class ApiClient {
       body: JSON.stringify(data),
     });
   }
-
-  // Health check
-  async health() {
-    return this.request<{ status: string }>('/health');
-  }
 }
 
 export const api = new ApiClient(API_BASE);
@@ -294,6 +263,7 @@ export interface CreateClaimInput {
   aiExtracted?: boolean;
   aiConfidence?: Record<string, number> | null;
   fileHash?: string | null;
+  receiptHashSig?: string;
 }
 
 export interface ReceiptExtraction {
@@ -308,13 +278,13 @@ export interface ReceiptExtraction {
     vendor: number;
     category: number;
   };
-  mocked?: boolean;
 }
 
 export interface ExtractReceiptResponse {
   extraction: ReceiptExtraction | null;
   extractionError?: string;
   fileHash: string;
+  receiptHashSig: string;
   isDuplicate: boolean;
   receiptKey: string;
   receiptUrl: string;
@@ -326,6 +296,17 @@ export interface ClaimSummary {
   approved: number;
   pending: number;
   paid: number;
+}
+
+export interface PaginatedClaimsResponse {
+  data: Claim[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+  departments: string[];
 }
 
 export interface UploadWindow {

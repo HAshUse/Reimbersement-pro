@@ -1,18 +1,105 @@
 import { Router, Response } from 'express';
+import rateLimit from 'express-rate-limit';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import prisma from '../lib/prisma';
-import { demoStore, isDemoMode } from '../lib/demoStore';
-import { config, timingSafeEqualStr } from '../lib/config';
+import { config, hashPassword, timingSafeEqualStr, verifyPassword } from '../lib/config';
 import { AuthRequest, authenticate } from '../middleware/auth';
 
 const router = Router();
 
+// Precomputed dummy hash so missing/passwordless accounts take comparable scrypt time
+const DUMMY_HASH_PROMISE = hashPassword('timing-dummy-value-never-matches');
+
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  // Key by email because web logins arrive server-to-server from NextAuth's shared IP
+  keyGenerator: (req) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    return email || req.ip || 'anon';
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many login attempts for this account, please try again later.' },
+});
+
 const googleAuthSchema = z.object({
   googleId: z.string(),
-  email: z.string().email(),
+  email: z.string().trim().email().transform((v) => v.toLowerCase()),
   name: z.string(),
   image: z.string().optional(),
+});
+
+const loginSchema = z.object({
+  email: z.string().trim().email().transform((v) => v.toLowerCase()),
+  password: z.string().min(1),
+});
+
+interface AuthUserPayload {
+  id: string;
+  email: string;
+  name: string;
+  image?: string | null;
+  role: string;
+  department?: string | null;
+  phone?: string | null;
+}
+
+function issueAuthResponse(user: AuthUserPayload) {
+  const accessToken = jwt.sign(
+    { id: user.id, email: user.email, role: user.role, name: user.name },
+    config.jwtSecret,
+    { expiresIn: '8h' }
+  );
+  const refreshToken = jwt.sign(
+    { id: user.id },
+    config.jwtRefreshSecret,
+    { expiresIn: '7d' }
+  );
+  return {
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      image: user.image,
+      role: user.role,
+      department: user.department,
+      phone: user.phone,
+    },
+    accessToken,
+    refreshToken,
+  };
+}
+
+// POST /api/auth/login - Authenticate with email and password
+router.post('/login', loginLimiter, async (req, res: Response) => {
+  try {
+    const { email, password } = loginSchema.parse(req.body);
+
+    const user = await prisma.user.findUnique({ where: { email } });
+    const hashToCheck = user?.passwordHash ?? (await DUMMY_HASH_PROMISE);
+    const passwordMatches = await verifyPassword(password, hashToCheck);
+
+    if (!user || !user.passwordHash || !passwordMatches) {
+      res.status(401).json({ error: 'Invalid email or password' });
+      return;
+    }
+
+    if (!user.isActive) {
+      res.status(403).json({ error: 'Account is deactivated' });
+      return;
+    }
+
+    res.json(issueAuthResponse(user));
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      res.status(400).json({ error: 'Please enter a valid email and password' });
+      return;
+    }
+    console.error('Login error:', error);
+    res.status(500).json({ error: 'Authentication failed' });
+  }
 });
 
 // POST /api/auth/google - Authenticate with Google OAuth (server-to-server from NextAuth only)
@@ -26,19 +113,24 @@ router.post('/google', async (req, res: Response) => {
 
     const { googleId, email, name, image } = googleAuthSchema.parse(req.body);
 
-    // Find or create user
+    // Find by googleId, or link to an existing pre-created account with the same verified email
     let user = await prisma.user.findUnique({ where: { googleId } });
 
     if (!user) {
-      // Check if this is the first user (make them admin for demo)
-      const userCount = await prisma.user.count();
-      user = await prisma.user.create({
+      const existingByEmail = await prisma.user.findUnique({ where: { email } });
+      if (!existingByEmail) {
+        res.status(403).json({ error: 'Account not found. Contact your administrator for access.' });
+        return;
+      }
+      if (!existingByEmail.isActive) {
+        res.status(403).json({ error: 'Account is deactivated' });
+        return;
+      }
+      user = await prisma.user.update({
+        where: { id: existingByEmail.id },
         data: {
           googleId,
-          email,
-          name,
-          image,
-          role: userCount === 0 ? 'ADMIN' : 'EMPLOYEE',
+          ...(image && !existingByEmail.image ? { image } : {}),
         },
       });
     } else if (!user.isActive) {
@@ -46,32 +138,7 @@ router.post('/google', async (req, res: Response) => {
       return;
     }
 
-    // Generate JWT tokens
-    const accessToken = jwt.sign(
-      { id: user.id, email: user.email, role: user.role, name: user.name },
-      config.jwtSecret,
-      { expiresIn: '8h' }
-    );
-
-    const refreshToken = jwt.sign(
-      { id: user.id },
-      config.jwtRefreshSecret,
-      { expiresIn: '7d' }
-    );
-
-    res.json({
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        image: user.image,
-        role: user.role,
-        department: user.department,
-        phone: user.phone,
-      },
-      accessToken,
-      refreshToken,
-    });
+    res.json(issueAuthResponse(user));
   } catch (error) {
     if (error instanceof z.ZodError) {
       res.status(400).json({ error: 'Invalid request data', details: error.errors });
@@ -82,56 +149,9 @@ router.post('/google', async (req, res: Response) => {
   }
 });
 
-// POST /api/auth/demo - Instant demo login (Employee or Admin) when DEMO_MODE is enabled
-router.post('/demo', async (req, res: Response) => {
-  if (!isDemoMode()) {
-    res.status(403).json({ error: 'Demo mode is disabled' });
-    return;
-  }
-
-  const role = req.body?.role === 'ADMIN' ? 'ADMIN' : 'EMPLOYEE';
-  const user = demoStore.users.find((u) => u.role === role) || demoStore.users[0];
-
-  const accessToken = jwt.sign(
-    { id: user.id, email: user.email, role: user.role, name: user.name },
-    config.jwtSecret,
-    { expiresIn: '8h' }
-  );
-
-  const refreshToken = jwt.sign(
-    { id: user.id },
-    config.jwtRefreshSecret,
-    { expiresIn: '7d' }
-  );
-
-  res.json({
-    user: {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      image: user.image,
-      role: user.role,
-      department: user.department,
-      phone: user.phone,
-    },
-    accessToken,
-    refreshToken,
-  });
-});
-
 // GET /api/auth/me - Get current user
 router.get('/me', authenticate, async (req: AuthRequest, res: Response) => {
   try {
-    if (isDemoMode()) {
-      const user = demoStore.users.find((u) => u.id === req.user!.id);
-      if (!user) {
-        res.status(404).json({ error: 'User not found' });
-        return;
-      }
-      res.json(user);
-      return;
-    }
-
     const user = await prisma.user.findUnique({
       where: { id: req.user!.id },
       select: {

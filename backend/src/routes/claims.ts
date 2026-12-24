@@ -2,30 +2,37 @@ import { Router, Response } from 'express';
 import { z } from 'zod';
 import { Decimal } from '@prisma/client/runtime/library';
 import prisma from '../lib/prisma';
-import { demoStore, isDemoMode } from '../lib/demoStore';
 import { authenticate, requireAdmin, AuthRequest } from '../middleware/auth';
-import { createSignedReceiptUrl } from '../lib/storage';
+import {
+  createSignedReceiptUrl,
+  deleteReceiptFile,
+  getReceiptBaseUrl,
+  isSafeReceiptKey,
+  verifyReceiptHash,
+} from '../lib/storage';
 
 const router = Router();
 router.use(authenticate);
 
-const safeReceiptUrl = z
-  .string()
-  .url()
-  .refine((u) => {
-    try {
-      const p = new URL(u).protocol;
-      return p === 'http:' || p === 'https:';
-    } catch {
-      return false;
-    }
-  }, 'Receipt URL must use http or https')
-  .optional();
-
 function ownsReceiptKey(key: string | undefined, userId: string): boolean {
   if (!key) return true;
   const safeUser = userId.replace(/[^a-zA-Z0-9_-]/g, '');
-  return key.startsWith(`${safeUser}_`) && !key.includes('/') && !key.includes('..');
+  return isSafeReceiptKey(key) && key.startsWith(`${safeUser}_`);
+}
+
+function validateReceiptMetadata(
+  claim: { receiptKey?: string; fileHash?: string | null; receiptHashSig?: string },
+  userId: string
+): { error?: string; status?: number } {
+  if (!ownsReceiptKey(claim.receiptKey, userId)) {
+    return { error: 'Invalid receipt key for this user', status: 403 };
+  }
+  if (claim.receiptKey) {
+    if (!claim.fileHash || !claim.receiptHashSig || !verifyReceiptHash(claim.receiptKey, claim.fileHash, claim.receiptHashSig)) {
+      return { error: 'Invalid receipt metadata', status: 400 };
+    }
+  }
+  return {};
 }
 
 const ALLOWED_STATUS_TRANSITIONS: Record<string, string[]> = {
@@ -43,14 +50,14 @@ const createClaimSchema = z.object({
   category: z.enum(['TRAVEL', 'FOOD', 'STATIONERY', 'ELECTRONICS', 'ACCOMMODATION', 'MEDICAL', 'OTHER']),
   description: z.string().min(1).max(500),
   remarks: z.string().optional(),
-  amount: z.number().positive(),
-  receiptUrl: safeReceiptUrl,
+  amount: z.number().positive().max(99_999_999.99),
   receiptKey: z.string().optional(),
   isDraftVault: z.boolean().optional().default(false),
   windowId: z.string().optional(),
   aiExtracted: z.boolean().optional().default(false),
   aiConfidence: z.record(z.number().min(0).max(1)).nullable().optional(),
   fileHash: z.string().nullable().optional(),
+  receiptHashSig: z.string().optional(),
 });
 
 const batchClaimsSchema = z.object({
@@ -63,6 +70,11 @@ const listClaimsQuerySchema = z.object({
   category: z.enum(['TRAVEL', 'FOOD', 'STATIONERY', 'ELECTRONICS', 'ACCOMMODATION', 'MEDICAL', 'OTHER']).optional(),
   windowId: z.string().min(1).optional(),
   isDraft: z.enum(['true', 'false']).optional(),
+  department: z.string().min(1).max(100).optional(),
+  fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  toDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
 });
 
 // GET /api/claims - List claims (employee sees own, admin sees all)
@@ -73,38 +85,10 @@ router.get('/', async (req: AuthRequest, res: Response) => {
       res.status(400).json({ error: 'Invalid query filters', details: parsedQuery.error.errors });
       return;
     }
-    const { status, category, windowId, isDraft } = parsedQuery.data;
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const { status, category, windowId, isDraft, department, fromDate, toDate, page, limit } = parsedQuery.data;
+    const baseUrl = getReceiptBaseUrl(req);
     const withFreshReceiptUrl = <T extends { receiptKey?: string | null; receiptUrl?: string | null }>(claim: T): T =>
       claim.receiptKey ? { ...claim, receiptUrl: createSignedReceiptUrl(claim.receiptKey, baseUrl) } : claim;
-
-    if (isDemoMode()) {
-      let list = [...demoStore.claims];
-      if (req.user!.role === 'EMPLOYEE') {
-        list = list.filter((c) => c.employeeId === req.user!.id);
-      }
-      if (status) list = list.filter((c) => c.status === status);
-      if (category) list = list.filter((c) => c.category === category);
-      if (windowId) list = list.filter((c) => c.windowId === windowId);
-      if (isDraft !== undefined) list = list.filter((c) => c.isDraftVault === (isDraft === 'true'));
-
-      const enriched = list
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        .slice(0, 200)
-        .map((c) => {
-          const emp = demoStore.users.find((u) => u.id === c.employeeId);
-          const win = demoStore.windows.find((w) => w.id === c.windowId);
-          const rev = demoStore.users.find((u) => u.id === c.reviewedById);
-          return withFreshReceiptUrl({
-            ...c,
-            employee: emp ? { id: emp.id, name: emp.name, email: emp.email, department: emp.department } : undefined,
-            window: win ? { id: win.id, label: win.label, startDate: win.startDate, endDate: win.endDate } : undefined,
-            reviewedBy: rev ? { id: rev.id, name: rev.name } : undefined,
-          });
-        });
-      res.json(enriched);
-      return;
-    }
 
     const where: Record<string, unknown> = {};
 
@@ -117,16 +101,59 @@ router.get('/', async (req: AuthRequest, res: Response) => {
     if (category) where.category = category;
     if (windowId) where.windowId = windowId;
     if (isDraft !== undefined) where.isDraftVault = isDraft === 'true';
+    if (department) where.employee = { department };
+    if (fromDate || toDate) {
+      where.expenseDate = {
+        ...(fromDate && { gte: new Date(`${fromDate}T00:00:00.000Z`) }),
+        ...(toDate && { lte: new Date(`${toDate}T23:59:59.999Z`) }),
+      };
+    }
+
+    const include = {
+      employee: { select: { id: true, name: true, email: true, department: true } },
+      window: { select: { id: true, label: true, startDate: true, endDate: true } },
+      reviewedBy: { select: { id: true, name: true } },
+    };
+
+    if (page !== undefined) {
+      const pageSize = limit ?? 10;
+      const [claims, total, deptRows] = await Promise.all([
+        prisma.claim.findMany({
+          where,
+          include,
+          orderBy: { createdAt: 'desc' },
+          skip: (page - 1) * pageSize,
+          take: pageSize,
+        }),
+        prisma.claim.count({ where }),
+        req.user!.role === 'ADMIN'
+          ? prisma.user.findMany({
+              where: { department: { not: null } },
+              select: { department: true },
+              distinct: ['department'],
+              orderBy: { department: 'asc' },
+            })
+          : Promise.resolve([]),
+      ]);
+      const departments = deptRows.map((d) => d.department).filter((d): d is string => Boolean(d));
+      res.json({
+        data: claims.map(withFreshReceiptUrl),
+        pagination: {
+          page,
+          limit: pageSize,
+          total,
+          totalPages: Math.max(1, Math.ceil(total / pageSize)),
+        },
+        departments,
+      });
+      return;
+    }
 
     const claims = await prisma.claim.findMany({
       where,
-      include: {
-        employee: { select: { id: true, name: true, email: true, department: true } },
-        window: { select: { id: true, label: true, startDate: true, endDate: true } },
-        reviewedBy: { select: { id: true, name: true } },
-      },
+      include,
       orderBy: { createdAt: 'desc' },
-      take: 200,
+      take: limit ?? 200,
     });
 
     res.json(claims.map(withFreshReceiptUrl));
@@ -139,18 +166,6 @@ router.get('/', async (req: AuthRequest, res: Response) => {
 router.get('/summary', async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.user!.id;
-
-    if (isDemoMode()) {
-      const mine = demoStore.claims.filter((c) => c.employeeId === userId);
-      const sumBy = (st: string) => mine.filter((c) => c.status === st).reduce((s, c) => s + c.amount, 0);
-      res.json({
-        submitted: sumBy('SUBMITTED'),
-        approved: sumBy('APPROVED'),
-        pending: sumBy('UNDER_REVIEW'),
-        paid: sumBy('PAID'),
-      });
-      return;
-    }
 
     const [submitted, approved, pending, paid] = await Promise.all([
       prisma.claim.aggregate({ where: { employeeId: userId, status: 'SUBMITTED' }, _sum: { amount: true } }),
@@ -174,47 +189,9 @@ router.get('/summary', async (req: AuthRequest, res: Response) => {
 router.post('/', async (req: AuthRequest, res: Response) => {
   try {
     const data = createClaimSchema.parse(req.body);
-    if (!ownsReceiptKey(data.receiptKey, req.user!.id)) {
-      res.status(403).json({ error: 'Invalid receipt key for this user' });
-      return;
-    }
-
-    if (isDemoMode()) {
-      const now = new Date();
-      const activeWindow = demoStore.windows.find((w) => w.isActive && new Date(w.endDate) >= now);
-      if (!data.isDraftVault && !activeWindow) {
-        res.status(400).json({ error: 'No active upload window. Save as draft instead.' });
-        return;
-      }
-      const limit = demoStore.spendingLimits.find((l) => l.category === data.category);
-      const isFlagged = limit ? data.amount > limit.monthlyLimit : false;
-      const nowIso = new Date().toISOString();
-      const newClaim = {
-        id: `claim-${Date.now()}`,
-        employeeId: req.user!.id,
-        windowId: data.isDraftVault ? null : (activeWindow?.id || null),
-        expenseDate: new Date(data.expenseDate).toISOString(),
-        category: data.category,
-        description: data.description,
-        remarks: data.remarks,
-        amount: data.amount,
-        receiptUrl: data.receiptUrl,
-        receiptKey: data.receiptKey,
-        status: (data.isDraftVault ? 'DRAFT' : 'SUBMITTED') as 'DRAFT' | 'SUBMITTED',
-        isDraftVault: data.isDraftVault ?? false,
-        isFlagged,
-        aiExtracted: data.aiExtracted ?? false,
-        aiConfidence: data.aiConfidence ?? null,
-        fileHash: data.fileHash ?? null,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-      demoStore.claims.unshift(newClaim);
-      const emp = demoStore.users.find((u) => u.id === req.user!.id);
-      res.status(201).json({
-        ...newClaim,
-        employee: emp ? { id: emp.id, name: emp.name, email: emp.email } : undefined,
-      });
+    const metaCheck = validateReceiptMetadata(data, req.user!.id);
+    if (metaCheck.error) {
+      res.status(metaCheck.status!).json({ error: metaCheck.error });
       return;
     }
 
@@ -269,14 +246,14 @@ router.post('/', async (req: AuthRequest, res: Response) => {
         description: data.description,
         remarks: data.remarks,
         amount: new Decimal(data.amount),
-        receiptUrl: data.receiptUrl,
+        receiptUrl: data.receiptKey ? createSignedReceiptUrl(data.receiptKey, getReceiptBaseUrl(req)) : undefined,
         receiptKey: data.receiptKey,
         isDraftVault: data.isDraftVault ?? false,
         status: data.isDraftVault ? 'DRAFT' : 'SUBMITTED',
         isFlagged,
         aiExtracted: data.aiExtracted ?? false,
         aiConfidence: data.aiConfidence ? (data.aiConfidence as never) : undefined,
-        fileHash: data.fileHash ?? undefined,
+        fileHash: data.receiptKey ? data.fileHash ?? undefined : undefined,
       },
       include: {
         employee: { select: { id: true, name: true, email: true } },
@@ -301,43 +278,6 @@ router.patch('/:id/status', requireAdmin, async (req: AuthRequest, res: Response
 
     if (!['APPROVED', 'REJECTED', 'UNDER_REVIEW', 'PAID'].includes(status)) {
       res.status(400).json({ error: 'Invalid status' });
-      return;
-    }
-
-    if (isDemoMode()) {
-      const claim = demoStore.claims.find((c) => c.id === id);
-      if (!claim) {
-        res.status(404).json({ error: 'Claim not found' });
-        return;
-      }
-      if (!ALLOWED_STATUS_TRANSITIONS[claim.status]?.includes(status)) {
-        res.status(400).json({ error: `Cannot transition claim from ${claim.status} to ${status}` });
-        return;
-      }
-      if (status === 'APPROVED' && claim.isFlagged && !String(adminNotes || '').trim()) {
-        res.status(400).json({ error: 'Admin note is required before approving an over-limit flagged claim.' });
-        return;
-      }
-      claim.status = status;
-      claim.adminNotes = adminNotes;
-      claim.reviewedById = req.user!.id;
-      claim.reviewedAt = new Date().toISOString();
-      claim.updatedAt = new Date().toISOString();
-
-      if (status === 'APPROVED' || status === 'REJECTED') {
-        demoStore.notifications.unshift({
-          id: `notif-${Date.now()}`,
-          userId: claim.employeeId,
-          type: status === 'APPROVED' ? 'CLAIM_APPROVED' : 'CLAIM_REJECTED',
-          title: status === 'APPROVED' ? 'Claim Approved' : 'Claim Rejected',
-          message: status === 'APPROVED'
-            ? `Your ${claim.category} claim of ₹${claim.amount} has been approved.`
-            : `Your ${claim.category} claim of ₹${claim.amount} was rejected.`,
-          isRead: false,
-          createdAt: new Date().toISOString(),
-        });
-      }
-      res.json(claim);
       return;
     }
 
@@ -401,25 +341,6 @@ router.post('/bulk-approve', requireAdmin, async (req: AuthRequest, res: Respons
     }
     const { claimIds } = parsed.data;
 
-    if (isDemoMode()) {
-      let count = 0;
-      let skippedFlagged = 0;
-      for (const claim of demoStore.claims) {
-        if (claimIds.includes(claim.id) && claim.status === 'SUBMITTED') {
-          if (claim.isFlagged) {
-            skippedFlagged++;
-            continue;
-          }
-          claim.status = 'APPROVED';
-          claim.reviewedById = req.user!.id;
-          claim.reviewedAt = new Date().toISOString();
-          count++;
-        }
-      }
-      res.json({ message: `${count} claims approved`, approved: count, skippedFlagged });
-      return;
-    }
-
     const result = await prisma.claim.updateMany({
       where: { id: { in: claimIds }, status: 'SUBMITTED', isFlagged: false },
       data: {
@@ -441,26 +362,6 @@ router.post('/bulk-approve', requireAdmin, async (req: AuthRequest, res: Respons
 // POST /api/claims/transfer-drafts - Transfer drafts to active window
 router.post('/transfer-drafts', authenticate, async (req: AuthRequest, res: Response) => {
   try {
-    if (isDemoMode()) {
-      const now = new Date();
-      const activeWindow = demoStore.windows.find((w) => w.isActive && new Date(w.endDate) >= now);
-      if (!activeWindow) {
-        res.status(400).json({ error: 'No active window to transfer drafts to' });
-        return;
-      }
-      let count = 0;
-      for (const claim of demoStore.claims) {
-        if (claim.employeeId === req.user!.id && claim.isDraftVault && claim.status === 'DRAFT') {
-          claim.isDraftVault = false;
-          claim.status = 'SUBMITTED';
-          claim.windowId = activeWindow.id;
-          claim.updatedAt = new Date().toISOString();
-          count++;
-        }
-      }
-      res.json({ transferred: count, windowId: activeWindow.id });
-      return;
-    }
     const activeWindow = await prisma.uploadWindow.findFirst({
       where: { isActive: true, endDate: { gte: new Date() } },
       orderBy: { startDate: 'desc' },
@@ -493,65 +394,14 @@ router.post('/transfer-drafts', authenticate, async (req: AuthRequest, res: Resp
 router.post('/batch', async (req: AuthRequest, res: Response) => {
   try {
     const { mode, claims } = batchClaimsSchema.parse(req.body);
-    if (claims.some((c) => !ownsReceiptKey(c.receiptKey, req.user!.id))) {
-      res.status(403).json({ error: 'Invalid receipt key for this user' });
-      return;
-    }
-    const isDraft = mode === 'DRAFT';
-
-    if (isDemoMode()) {
-      const now = new Date();
-      const activeWindow = demoStore.windows.find((w) => w.isActive && new Date(w.endDate) >= now);
-      if (!isDraft && !activeWindow) {
-        res.status(400).json({ error: 'No active upload window. Save to Draft Vault instead.' });
+    for (const c of claims) {
+      const metaCheck = validateReceiptMetadata(c, req.user!.id);
+      if (metaCheck.error) {
+        res.status(metaCheck.status!).json({ error: metaCheck.error });
         return;
       }
-
-      const monthStart = new Date();
-      monthStart.setDate(1);
-      monthStart.setHours(0, 0, 0, 0);
-      const runningTotals = new Map<string, number>();
-      for (const existing of demoStore.claims) {
-        if (
-          existing.employeeId === req.user!.id &&
-          new Date(existing.createdAt) >= monthStart &&
-          !['REJECTED', 'DRAFT'].includes(existing.status)
-        ) {
-          runningTotals.set(existing.category, (runningTotals.get(existing.category) || 0) + existing.amount);
-        }
-      }
-
-      const nowIso = new Date().toISOString();
-      const created = claims.map((c, idx) => {
-        const limit = demoStore.spendingLimits.find((l) => l.category === c.category);
-        const nextTotal = (runningTotals.get(c.category) || 0) + c.amount;
-        runningTotals.set(c.category, nextTotal);
-        return {
-          id: `claim-${Date.now()}-${idx}`,
-          employeeId: req.user!.id,
-          windowId: isDraft ? null : (activeWindow?.id || null),
-          expenseDate: new Date(c.expenseDate).toISOString(),
-          category: c.category,
-          description: c.description,
-          remarks: c.remarks,
-          amount: c.amount,
-          receiptUrl: c.receiptUrl,
-          receiptKey: c.receiptKey,
-          status: (isDraft ? 'DRAFT' : 'SUBMITTED') as 'DRAFT' | 'SUBMITTED',
-          isDraftVault: isDraft,
-          isFlagged: limit ? nextTotal > limit.monthlyLimit : false,
-          aiExtracted: c.aiExtracted ?? false,
-          aiConfidence: c.aiConfidence ?? null,
-          fileHash: c.fileHash ?? null,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
-      });
-
-      demoStore.claims.unshift(...created);
-      res.status(201).json({ count: created.length, claims: created });
-      return;
     }
+    const isDraft = mode === 'DRAFT';
 
     const activeWindow = await prisma.uploadWindow.findFirst({
       where: { isActive: true, endDate: { gte: new Date() } },
@@ -602,14 +452,14 @@ router.post('/batch', async (req: AuthRequest, res: Response) => {
             description: c.description,
             remarks: c.remarks,
             amount: new Decimal(c.amount),
-            receiptUrl: c.receiptUrl,
+            receiptUrl: c.receiptKey ? createSignedReceiptUrl(c.receiptKey, getReceiptBaseUrl(req)) : undefined,
             receiptKey: c.receiptKey,
             isDraftVault: isDraft,
             isFlagged: cap !== undefined ? nextTotal > cap : false,
             status: isDraft ? 'DRAFT' : 'SUBMITTED',
             aiExtracted: c.aiExtracted ?? false,
             aiConfidence: c.aiConfidence ? (c.aiConfidence as never) : undefined,
-            fileHash: c.fileHash ?? undefined,
+            fileHash: c.receiptKey ? c.fileHash ?? undefined : undefined,
           },
         });
       })
@@ -630,26 +480,6 @@ router.patch('/:id', async (req: AuthRequest, res: Response) => {
   try {
     const patchSchema = createClaimSchema.partial();
     const data = patchSchema.parse(req.body);
-
-    if (isDemoMode()) {
-      const claim = demoStore.claims.find((c) => c.id === req.params.id && c.employeeId === req.user!.id);
-      if (!claim) {
-        res.status(404).json({ error: 'Draft claim not found' });
-        return;
-      }
-      if (claim.status !== 'DRAFT') {
-        res.status(400).json({ error: 'Only draft claims can be edited' });
-        return;
-      }
-      if (data.expenseDate) claim.expenseDate = new Date(data.expenseDate).toISOString();
-      if (data.category) claim.category = data.category;
-      if (data.description) claim.description = data.description;
-      if (data.remarks !== undefined) claim.remarks = data.remarks;
-      if (data.amount !== undefined) claim.amount = data.amount;
-      claim.updatedAt = new Date().toISOString();
-      res.json(claim);
-      return;
-    }
 
     const existing = await prisma.claim.findUnique({ where: { id: req.params.id } });
     if (!existing || existing.employeeId !== req.user!.id) {
@@ -684,21 +514,6 @@ router.patch('/:id', async (req: AuthRequest, res: Response) => {
 // DELETE /api/claims/:id - Employee: delete own DRAFT claim
 router.delete('/:id', async (req: AuthRequest, res: Response) => {
   try {
-    if (isDemoMode()) {
-      const idx = demoStore.claims.findIndex((c) => c.id === req.params.id && c.employeeId === req.user!.id);
-      if (idx === -1) {
-        res.status(404).json({ error: 'Draft claim not found' });
-        return;
-      }
-      if (demoStore.claims[idx].status !== 'DRAFT') {
-        res.status(400).json({ error: 'Only draft claims can be deleted' });
-        return;
-      }
-      demoStore.claims.splice(idx, 1);
-      res.json({ deleted: true });
-      return;
-    }
-
     const existing = await prisma.claim.findUnique({ where: { id: req.params.id } });
     if (!existing || existing.employeeId !== req.user!.id) {
       res.status(404).json({ error: 'Draft claim not found' });
@@ -709,6 +524,9 @@ router.delete('/:id', async (req: AuthRequest, res: Response) => {
       return;
     }
     await prisma.claim.delete({ where: { id: req.params.id } });
+    if (existing.receiptKey) {
+      await deleteReceiptFile(existing.receiptKey);
+    }
     res.json({ deleted: true });
   } catch {
     res.status(500).json({ error: 'Failed to delete draft' });

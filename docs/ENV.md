@@ -27,11 +27,11 @@ This document lists every environment variable read by the backend and frontend,
 | `JWT_SECRET` | Secret used to sign 8-hour access tokens | Generate with Node (command below) |
 | `JWT_REFRESH_SECRET` | Secret used to sign 7-day refresh tokens | Generate a separate random value |
 | `INTERNAL_AUTH_SECRET` | Shared secret for server-to-server `POST /api/auth/google` from NextAuth | Generate a random value — **must match Frontend exactly** |
+| `RECEIPT_SIGNING_SECRET` | Dedicated HMAC secret for signed receipt links & `fileHash` signatures (falls back to `JWT_SECRET` with a warning until set) | Generate a separate random value |
 | `GOOGLE_CLIENT_ID` | Google OAuth Web Client ID | Google Cloud Console → Credentials — **must match Frontend** |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth Web Client Secret | Google Cloud Console → Credentials — **must match Frontend** |
 | `FRONTEND_URL` | Allowed CORS origin (no trailing slash) | Local: `http://localhost:3000` · Prod: `https://reimbersement-pro.vercel.app` |
 | `BACKEND_PUBLIC_URL` | Public backend origin for signed receipt URLs | Local: `http://localhost:3001` · Prod: `https://reimbersement-pro.onrender.com` |
-| `DEMO_MODE` | Enables in-memory demo store and `/api/auth/demo` | Local demo: `true` · **Prod: `false`** |
 | `NODE_ENV` | Runtime mode | Local: `development` · Prod: `production` |
 | `PORT` | HTTP listen port (Render injects this automatically) | Local: `3001` |
 
@@ -72,7 +72,7 @@ Render's free tier uses an ephemeral disk — without cloud storage env vars, up
 
 | Variable | Description |
 |---|---|
-| `RECEIPT_SIGNING_SECRET` | Dedicated HMAC secret for `/api/receipts/file/:key` signed links (falls back to `JWT_SECRET` if unset) |
+| `RECEIPT_SIGNING_SECRET` | **Moved to Required in Production above.** |
 | `RESEND_API_KEY` | [Resend](https://resend.com/api-keys) API key for payout emails (emails are skipped if unset) |
 | `RESEND_FROM_EMAIL` | Sender address for Resend emails (e.g. `noreply@reimbursepro.com`) |
 | `JWT_EXPIRES_IN` | Listed in `.env.example` (`8h`); backend currently signs access tokens with `8h` |
@@ -88,7 +88,6 @@ Render's free tier uses an ephemeral disk — without cloud storage env vars, up
 | `INTERNAL_AUTH_SECRET` | **Yes** | **Must match backend `INTERNAL_AUTH_SECRET` exactly** |
 | `GOOGLE_CLIENT_ID` | **Yes** | **Must match backend `GOOGLE_CLIENT_ID`** |
 | `GOOGLE_CLIENT_SECRET` | **Yes** | **Must match backend `GOOGLE_CLIENT_SECRET`** |
-| `NEXT_PUBLIC_DEMO_MODE` | **Yes** | `true` for local demo login buttons · **`false` in prod** (also hides and unregisters the NextAuth `demo` provider) |
 | `NEXT_PUBLIC_APP_NAME` | No | `ReimbursePro` |
 | `NEXT_PUBLIC_APP_URL` | No | Local: `http://localhost:3000` · Prod: `https://reimbersement-pro.vercel.app` |
 | `NEXTAUTH_URL` | **Leave unset** | **Do not set `NEXTAUTH_URL`.** `auth.ts` uses `trustHost: true`. Setting `NEXTAUTH_URL` triggers `TypeError: NextRequest is not a constructor` in `next-auth@5.0.0-beta.32` + `next@14.1.0`. |
@@ -130,7 +129,6 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 - [ ] `INTERNAL_AUTH_SECRET` matches identically on **Render** and **Vercel**.
 - [ ] `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` match on **Render** and **Vercel**.
-- [ ] `DEMO_MODE=false` on Render and `NEXT_PUBLIC_DEMO_MODE=false` on Vercel.
 - [ ] `NEXTAUTH_URL` is **unset** on Vercel and in `frontend/.env.local`.
 - [ ] `FRONTEND_URL` on Render has **no trailing slash**.
 - [ ] `NEXT_PUBLIC_API_URL` on Vercel has **no trailing slash**.

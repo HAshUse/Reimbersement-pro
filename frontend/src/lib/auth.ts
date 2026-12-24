@@ -1,18 +1,65 @@
 import NextAuth from 'next-auth';
 import Google from 'next-auth/providers/google';
 import Credentials from 'next-auth/providers/credentials';
-import { api } from '@/lib/api';
 
-const demoProvider = Credentials({
-  id: 'demo',
-  name: 'Demo Login',
+async function exchangeGoogleUser(profile: {
+  sub?: string | null;
+  email?: string | null;
+  name?: string | null;
+  picture?: string | null;
+  email_verified?: boolean | null;
+}) {
+  if (profile.email_verified !== true || !profile.sub || !profile.email) {
+    return null;
+  }
+  const internalSecret =
+    process.env.INTERNAL_AUTH_SECRET ||
+    (process.env.NODE_ENV === 'production' ? '' : 'reimbursepro-dev-internal-secret');
+  if (!internalSecret) {
+    console.error('Missing INTERNAL_AUTH_SECRET in production');
+    return null;
+  }
+  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+  const res = await fetch(`${apiUrl}/api/auth/google`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-internal-auth': internalSecret,
+    },
+    body: JSON.stringify({
+      googleId: profile.sub,
+      email: profile.email,
+      name: profile.name || profile.email,
+      image: profile.picture || undefined,
+    }),
+  });
+  if (!res.ok) return null;
+  const { user: apiUser, accessToken } = await res.json();
+  if (!accessToken || !apiUser?.id) return null;
+  return { id: apiUser.id as string, role: apiUser.role as string, accessToken: accessToken as string };
+}
+
+const emailPasswordProvider = Credentials({
+  id: 'credentials',
+  name: 'Email and Password',
   credentials: {
-    role: { label: 'Role', type: 'text' },
+    email: { label: 'Email', type: 'email' },
+    password: { label: 'Password', type: 'password' },
   },
   async authorize(credentials) {
-    const role = credentials?.role === 'ADMIN' ? 'ADMIN' : 'EMPLOYEE';
+    const email = typeof credentials?.email === 'string' ? credentials.email.trim() : '';
+    const password = typeof credentials?.password === 'string' ? credentials.password : '';
+    if (!email || !password) return null;
+
     try {
-      const { user, accessToken } = await api.demoLogin(role);
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+      const res = await fetch(`${apiUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      if (!res.ok) return null;
+      const { user, accessToken } = await res.json();
       return {
         id: user.id,
         name: user.name,
@@ -22,7 +69,7 @@ const demoProvider = Credentials({
         accessToken,
       } as any;
     } catch (error) {
-      console.error('Demo login failed:', error);
+      console.error('Login failed:', error);
       return null;
     }
   },
@@ -37,52 +84,46 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       clientId: process.env.GOOGLE_CLIENT_ID!,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
     }),
-    ...(process.env.NEXT_PUBLIC_DEMO_MODE === 'true' ? [demoProvider] : []),
+    emailPasswordProvider,
   ],
   callbacks: {
+    async signIn({ user, account, profile }) {
+      if (account?.provider !== 'google') return true;
+      if (!profile) return false;
+      try {
+        const exchanged = await exchangeGoogleUser(profile);
+        if (!exchanged) return false;
+        user.id = exchanged.id;
+        (user as any).role = exchanged.role;
+        (user as any).accessToken = exchanged.accessToken;
+        return true;
+      } catch (error) {
+        console.error('Google auth exchange failed:', error);
+        return false;
+      }
+    },
     async session({ session, token }) {
       if (session.user && token) {
         (session.user as any).id = token.sub;
         (session.user as any).role = (token as any).role || 'EMPLOYEE';
-        (session.user as any).accessToken = (token as any).accessToken;
       }
       return session;
     },
     async jwt({ token, user, account, profile }) {
-      if (user && (user as any).accessToken) {
-        token.role = (user as any).role;
-        token.accessToken = (user as any).accessToken;
-      }
-      if (account?.provider === 'google' && profile) {
-        if (profile.email_verified === false) return token;
-        const internalSecret =
-          process.env.INTERNAL_AUTH_SECRET ||
-          (process.env.NODE_ENV === 'production' ? '' : 'reimbursepro-dev-internal-secret');
-        if (!internalSecret) {
-          console.error('Missing INTERNAL_AUTH_SECRET in production');
-          return token;
+      if (user) {
+        let authData = (user as any).accessToken
+          ? { id: user.id, role: (user as any).role, accessToken: (user as any).accessToken }
+          : null;
+        // Fallback in case NextAuth clones `user` between signIn() and jwt()
+        if (!authData && account?.provider === 'google' && profile) {
+          authData = await exchangeGoogleUser(profile);
         }
-        try {
-          const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
-          const res = await fetch(`${apiUrl}/api/auth/google`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-internal-auth': internalSecret,
-            },
-            body: JSON.stringify({
-              googleId: profile.sub!,
-              email: profile.email!,
-              name: profile.name!,
-              image: profile.picture,
-            }),
-          });
-          if (res.ok) {
-            const { user: apiUser, accessToken } = await res.json();
-            token.role = apiUser.role;
-            token.accessToken = accessToken;
-          }
-        } catch {}
+        if (!authData?.accessToken) {
+          throw new Error('Missing backend access token');
+        }
+        token.sub = authData.id;
+        token.role = authData.role;
+        token.accessToken = authData.accessToken;
       }
       return token;
     },

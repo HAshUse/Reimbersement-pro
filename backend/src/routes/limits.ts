@@ -2,7 +2,6 @@ import { Router, Response } from 'express';
 import { z } from 'zod';
 import { Decimal } from '@prisma/client/runtime/library';
 import prisma from '../lib/prisma';
-import { demoStore, isDemoMode } from '../lib/demoStore';
 import { authenticate, requireAdmin, AuthRequest } from '../middleware/auth';
 
 const router = Router();
@@ -16,11 +15,6 @@ const limitSchema = z.object({
 // GET /api/limits - List current monthly spending limit per category
 router.get('/', async (_req: AuthRequest, res: Response) => {
   try {
-    if (isDemoMode()) {
-      res.json(demoStore.spendingLimits);
-      return;
-    }
-
     const rows = await prisma.spendingLimit.findMany({ orderBy: { createdAt: 'desc' } });
     const latest = new Map<string, { category: string; monthlyLimit: number }>();
     for (const row of rows) {
@@ -38,17 +32,6 @@ router.get('/', async (_req: AuthRequest, res: Response) => {
 router.put('/', async (req: AuthRequest, res: Response) => {
   try {
     const data = limitSchema.parse(req.body);
-
-    if (isDemoMode()) {
-      const existing = demoStore.spendingLimits.find((l) => l.category === data.category);
-      if (existing) {
-        existing.monthlyLimit = data.monthlyLimit;
-      } else {
-        demoStore.spendingLimits.push({ category: data.category, monthlyLimit: data.monthlyLimit });
-      }
-      res.json({ category: data.category, monthlyLimit: data.monthlyLimit });
-      return;
-    }
 
     const created = await prisma.spendingLimit.create({
       data: {

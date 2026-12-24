@@ -7,6 +7,18 @@ export const MAX_RECEIPT_BYTES = 10 * 1024 * 1024; // 10 MB
 
 const UPLOAD_DIR = path.resolve(process.cwd(), 'uploads');
 const SIGNED_URL_TTL_MS = 60 * 60 * 1000; // 1 hour
+const SAFE_KEY_RE = /^[a-zA-Z0-9_-]+\.(jpg|png|pdf)$/;
+
+export function isSafeReceiptKey(key: string): boolean {
+  return SAFE_KEY_RE.test(key);
+}
+
+export function getReceiptBaseUrl(req: { protocol: string; get(name: string): string | undefined }): string {
+  if (process.env.BACKEND_PUBLIC_URL) {
+    return process.env.BACKEND_PUBLIC_URL.replace(/\/+$/, '');
+  }
+  return `${req.protocol}://${req.get('host')}`;
+}
 
 export type SupportedMime = 'image/jpeg' | 'image/png' | 'application/pdf';
 
@@ -92,27 +104,41 @@ export function computeFileHash(buffer: Buffer): string {
   return crypto.createHash('sha256').update(buffer).digest('hex');
 }
 
-function signKey(key: string, expires: number): string {
-  const secret = process.env.RECEIPT_SIGNING_SECRET || config.jwtSecret;
+function hmacReceipt(payload: string): string {
   return crypto
-    .createHmac('sha256', secret)
-    .update(`${key}:${expires}`)
+    .createHmac('sha256', config.receiptSigningSecret)
+    .update(payload)
     .digest('hex');
+}
+
+function timingSafeHexEqual(expected: string, actual: string): boolean {
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(actual, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function signReceiptHash(key: string, fileHash: string): string {
+  return hmacReceipt(`hash:${key}:${fileHash}`);
+}
+
+export function verifyReceiptHash(key: string, fileHash: string, sig: string): boolean {
+  if (!isSafeReceiptKey(key) || !/^[a-f0-9]{64}$/.test(fileHash)) return false;
+  return timingSafeHexEqual(signReceiptHash(key, fileHash), sig);
 }
 
 export function createSignedReceiptUrl(key: string, baseUrl?: string): string {
   const expires = Date.now() + SIGNED_URL_TTL_MS;
-  const sig = signKey(key, expires);
+  const sig = hmacReceipt(`${key}:${expires}`);
   const origin = baseUrl || process.env.BACKEND_PUBLIC_URL || `http://localhost:${process.env.PORT || 3001}`;
   return `${origin}/api/receipts/file/${encodeURIComponent(key)}?expires=${expires}&sig=${sig}`;
 }
 
 export function verifySignedReceiptUrl(key: string, expiresStr: string, sig: string): boolean {
+  if (!isSafeReceiptKey(key)) return false;
   const expires = Number(expiresStr);
   if (!Number.isFinite(expires) || Date.now() > expires) return false;
-  const expected = signKey(key, expires);
-  if (expected.length !== sig.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(sig));
+  return timingSafeHexEqual(hmacReceipt(`${key}:${expires}`), sig);
 }
 
 function sigV4SigningKey(secretKey: string, dateStamp: string, region: string): Buffer {
@@ -201,8 +227,8 @@ export async function saveReceiptFile(params: {
   if (s3) {
     await uploadToS3(s3, key, params.buffer, params.mimeType);
   } else {
-    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-    fs.writeFileSync(path.join(UPLOAD_DIR, key), params.buffer);
+    await fs.promises.mkdir(UPLOAD_DIR, { recursive: true });
+    await fs.promises.writeFile(path.join(UPLOAD_DIR, key), params.buffer);
   }
 
   return {
@@ -211,13 +237,25 @@ export async function saveReceiptFile(params: {
   };
 }
 
-export function readLocalReceiptFile(key: string): { buffer: Buffer; mimeType: SupportedMime } | null {
-  const basename = path.basename(key);
-  if (basename !== key) return null;
-  const fullPath = path.join(UPLOAD_DIR, basename);
-  if (!fs.existsSync(fullPath)) return null;
-  const buffer = fs.readFileSync(fullPath);
-  const mimeType = detectReceiptMime(buffer);
-  if (!mimeType) return null;
-  return { buffer, mimeType };
+export async function readLocalReceiptFile(key: string): Promise<{ buffer: Buffer; mimeType: SupportedMime } | null> {
+  if (!isSafeReceiptKey(key) || path.basename(key) !== key) return null;
+  const fullPath = path.join(UPLOAD_DIR, key);
+  try {
+    const buffer = await fs.promises.readFile(fullPath);
+    const mimeType = detectReceiptMime(buffer);
+    if (!mimeType) return null;
+    return { buffer, mimeType };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+export async function deleteReceiptFile(key: string): Promise<void> {
+  if (!isSafeReceiptKey(key) || getS3Config()) return; // S3/R2 uses bucket lifecycle rules for cleanup
+  try {
+    await fs.promises.unlink(path.join(UPLOAD_DIR, key));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
 }

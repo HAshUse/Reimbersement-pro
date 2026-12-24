@@ -4,15 +4,16 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import prisma from '../lib/prisma';
-import { demoStore, isDemoMode } from '../lib/demoStore';
 import {
   MAX_RECEIPT_BYTES,
   computeFileHash,
   createS3PresignedGetUrl,
   detectReceiptMime,
+  getReceiptBaseUrl,
   isCloudStorageConfigured,
   readLocalReceiptFile,
   saveReceiptFile,
+  signReceiptHash,
   verifySignedReceiptUrl,
 } from '../lib/storage';
 import { extractReceipt } from '../lib/receipt-extractor';
@@ -53,10 +54,9 @@ async function processReceiptBuffer(params: {
   req: AuthRequest;
   res: Response;
   buffer: Buffer;
-  originalName: string;
   invalidTypeMessage?: string;
 }): Promise<void> {
-  const { req, res, buffer, originalName, invalidTypeMessage } = params;
+  const { req, res, buffer, invalidTypeMessage } = params;
 
   const mimeType = detectReceiptMime(buffer);
   if (!mimeType) {
@@ -69,33 +69,32 @@ async function processReceiptBuffer(params: {
   const fileHash = computeFileHash(buffer);
   const userId = req.user!.id;
 
-  let isDuplicate = false;
-  if (isDemoMode()) {
-    isDuplicate = demoStore.claims.some((c) => c.employeeId === userId && c.fileHash === fileHash);
-  } else {
-    const existing = await prisma.claim.findFirst({
-      where: { employeeId: userId, fileHash },
-      select: { id: true },
-    });
-    isDuplicate = Boolean(existing);
-  }
+  // Check duplicates across all non-rejected claims without leaking who uploaded the original
+  const existing = await prisma.claim.findFirst({
+    where: { fileHash, status: { not: 'REJECTED' } },
+    select: { id: true },
+  });
+  const isDuplicate = Boolean(existing);
 
-  const baseUrl = `${req.protocol}://${req.get('host')}`;
+  // shortcut: abandoned pre-submit uploads stay in storage until deleted by S3/R2 24h lifecycle rule
+  const baseUrl = getReceiptBaseUrl(req);
   const { receiptKey, receiptUrl } = await saveReceiptFile({
     buffer,
     mimeType,
     userId,
     baseUrl,
   });
+  const receiptHashSig = signReceiptHash(receiptKey, fileHash);
 
   try {
-    const extraction = await extractReceipt({ buffer, mimeType, fileName: originalName });
-    res.json({ extraction, fileHash, isDuplicate, receiptKey, receiptUrl, mimeType });
+    const extraction = await extractReceipt({ buffer, mimeType });
+    res.json({ extraction, fileHash, receiptHashSig, isDuplicate, receiptKey, receiptUrl, mimeType });
   } catch {
     res.json({
       extraction: null,
       extractionError: 'Could not read receipt automatically. Please enter details manually.',
       fileHash,
+      receiptHashSig,
       isDuplicate,
       receiptKey,
       receiptUrl,
@@ -105,7 +104,7 @@ async function processReceiptBuffer(params: {
 }
 
 // GET /api/receipts/file/:key - Serve receipt only via short-lived HMAC-signed URL
-router.get('/file/:key', (req: Request, res: Response) => {
+router.get('/file/:key', async (req: Request, res: Response) => {
   const { key } = req.params;
   const expires = String(req.query.expires || '');
   const sig = String(req.query.sig || '');
@@ -120,14 +119,21 @@ router.get('/file/:key', (req: Request, res: Response) => {
     return;
   }
 
-  const file = readLocalReceiptFile(key);
+  const file = await readLocalReceiptFile(key);
   if (!file) {
     res.status(404).json({ error: 'Receipt file not found' });
     return;
   }
 
+  const frontendOrigin = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '');
+  const disposition = req.query.download === '1' ? 'attachment' : 'inline';
+  res.removeHeader('X-Frame-Options');
+  res.setHeader(
+    'Content-Security-Policy',
+    `default-src 'none'; sandbox; frame-ancestors ${frontendOrigin}`
+  );
   res.setHeader('Content-Type', file.mimeType);
-  res.setHeader('Content-Disposition', 'inline');
+  res.setHeader('Content-Disposition', disposition);
   res.setHeader('Cache-Control', 'private, max-age=300');
   res.send(file.buffer);
 });
@@ -160,7 +166,6 @@ router.post(
         req,
         res,
         buffer: req.file.buffer,
-        originalName: req.file.originalname,
       });
     } catch {
       res.status(500).json({ error: 'Failed to process receipt.' });
@@ -212,15 +217,10 @@ router.post('/extract-drive', authenticate, extractLimiter, async (req: AuthRequ
     }
     const buffer = Buffer.concat(chunks);
 
-    const disposition = driveRes.headers.get('content-disposition') || '';
-    const nameMatch = disposition.match(/filename="?([^";]+)"?/i);
-    const originalName = nameMatch?.[1] || `drive-${fileId}`;
-
     await processReceiptBuffer({
       req,
       res,
       buffer,
-      originalName,
       invalidTypeMessage: 'Could not read a valid JPG, PNG, or PDF from that Drive link. Ensure sharing is set to "Anyone with the link".',
     });
   } catch (err) {

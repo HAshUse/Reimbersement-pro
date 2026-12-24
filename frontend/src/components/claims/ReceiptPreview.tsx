@@ -22,6 +22,13 @@ export function ReceiptPreview({ url, mimeType, fileName, className = 'h-80' }: 
   }
 
   const isPdf = mimeType === 'application/pdf' || fileName?.toLowerCase().endsWith('.pdf') || safeUrl.toLowerCase().includes('.pdf');
+  const openUrl = (() => {
+    const parsed = new URL(safeUrl);
+    if (isPdf && parsed.pathname.includes('/api/receipts/file/')) {
+      parsed.searchParams.set('download', '1');
+    }
+    return parsed.toString();
+  })();
 
   if (isPdf) {
     return (
@@ -32,13 +39,13 @@ export function ReceiptPreview({ url, mimeType, fileName, className = 'h-80' }: 
           className={`w-full rounded-lg border border-gray-200 bg-gray-50 ${className}`}
         />
         <a
-          href={safeUrl}
+          href={openUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 hover:underline"
         >
           <FileText className="w-3.5 h-3.5" />
-          Open PDF in new tab
+          Download PDF
           <ExternalLink className="w-3 h-3" />
         </a>
       </div>

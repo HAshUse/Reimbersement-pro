@@ -25,24 +25,34 @@ const claimSchema = z.object({
 type ClaimForm = z.infer<typeof claimSchema>;
 
 const MAX_BYTES = 10 * 1024 * 1024;
+const MAX_PDF_BYTES = 4 * 1024 * 1024;
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'application/pdf']);
 
 function FieldLabel({
   label,
+  htmlFor,
   required,
   autoFilled,
   needsVerify,
 }: {
   label: string;
+  htmlFor?: string;
   required?: boolean;
   autoFilled?: boolean;
   needsVerify?: boolean;
 }) {
+  const textClass = 'block text-sm font-medium text-gray-700';
   return (
     <div className="flex items-center justify-between gap-2 mb-1">
-      <label className="block text-sm font-medium text-gray-700">
-        {label} {required && '*'}
-      </label>
+      {htmlFor ? (
+        <label htmlFor={htmlFor} className={textClass}>
+          {label} {required && '*'}
+        </label>
+      ) : (
+        <span className={textClass}>
+          {label} {required && '*'}
+        </span>
+      )}
       <div className="flex items-center gap-1.5">
         {autoFilled && !needsVerify && (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
@@ -74,6 +84,7 @@ export default function NewClaimPage() {
   const [receiptUrl, setReceiptUrl] = useState<string | undefined>(undefined);
   const [receiptKey, setReceiptKey] = useState<string | undefined>(undefined);
   const [fileHash, setFileHash] = useState<string | null>(null);
+  const [receiptHashSig, setReceiptHashSig] = useState<string | undefined>(undefined);
   const [extraction, setExtraction] = useState<ReceiptExtraction | null>(null);
   const [driveUrl, setDriveUrl] = useState('');
   const [success, setSuccess] = useState(false);
@@ -96,6 +107,10 @@ export default function NewClaimPage() {
     setIsDuplicate(false);
     setExtraction(null);
 
+    if (file.type === 'application/pdf' && file.size > MAX_PDF_BYTES) {
+      setExtractNotice('PDF exceeds the 4 MB limit. Please compress it or enter details manually.');
+      return;
+    }
     if (file.size > MAX_BYTES) {
       setExtractNotice('File exceeds the 10 MB limit. Please choose a smaller file or enter details manually.');
       return;
@@ -118,6 +133,7 @@ export default function NewClaimPage() {
       setReceiptUrl(res.receiptUrl);
       setReceiptKey(res.receiptKey);
       setFileHash(res.fileHash);
+      setReceiptHashSig(res.receiptHashSig);
       setIsDuplicate(res.isDuplicate);
       setPreviewUrl(res.receiptUrl);
       setPreviewMime(res.mimeType);
@@ -153,6 +169,7 @@ export default function NewClaimPage() {
       setReceiptUrl(res.receiptUrl);
       setReceiptKey(res.receiptKey);
       setFileHash(res.fileHash);
+      setReceiptHashSig(res.receiptHashSig);
       setIsDuplicate(res.isDuplicate);
       setPreviewUrl(res.receiptUrl);
       setPreviewMime(res.mimeType);
@@ -184,6 +201,7 @@ export default function NewClaimPage() {
         aiExtracted: Boolean(extraction),
         aiConfidence: extraction ? extraction.confidence : null,
         fileHash,
+        receiptHashSig,
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['my-claims'] });
@@ -290,7 +308,7 @@ export default function NewClaimPage() {
                     <p className="text-sm font-medium text-gray-700">
                       Drop your receipt here, or click to browse
                     </p>
-                    <p className="text-xs text-gray-400 mt-1">JPG, PNG, or PDF up to 10 MB</p>
+                    <p className="text-xs text-gray-400 mt-1">JPG/PNG up to 10 MB (auto-compressed), PDF up to 4 MB</p>
                   </>
                 )}
               </>
@@ -312,7 +330,10 @@ export default function NewClaimPage() {
             <div className="relative flex-1">
               <Link2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
               <input
+                id="drive-url"
+                name="driveUrl"
                 type="url"
+                aria-label="Google Drive share link"
                 value={driveUrl}
                 disabled={extracting}
                 onChange={(e) => setDriveUrl(e.target.value)}
@@ -407,6 +428,7 @@ export default function NewClaimPage() {
               <div>
                 <FieldLabel
                   label="Amount (₹)"
+                  htmlFor="claim-amount"
                   required
                   autoFilled={isAutoFilled('amount')}
                   needsVerify={needsVerify('amount')}
@@ -415,6 +437,7 @@ export default function NewClaimPage() {
                   <div className="h-10 rounded-lg bg-gray-100 animate-pulse" />
                 ) : (
                   <input
+                    id="claim-amount"
                     type="number"
                     step="0.01"
                     min="0"
@@ -431,6 +454,7 @@ export default function NewClaimPage() {
               <div>
                 <FieldLabel
                   label="Date of Expense"
+                  htmlFor="claim-date"
                   required
                   autoFilled={isAutoFilled('date')}
                   needsVerify={needsVerify('date')}
@@ -439,6 +463,7 @@ export default function NewClaimPage() {
                   <div className="h-10 rounded-lg bg-gray-100 animate-pulse" />
                 ) : (
                   <input
+                    id="claim-date"
                     type="date"
                     className={`w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 ${
                       needsVerify('date') ? 'border-amber-400 bg-amber-50/60' : 'border-gray-300'
@@ -454,6 +479,7 @@ export default function NewClaimPage() {
             <div>
               <FieldLabel
                 label="Description / Vendor"
+                htmlFor="claim-description"
                 required
                 autoFilled={isAutoFilled('vendor')}
                 needsVerify={needsVerify('vendor')}
@@ -462,6 +488,7 @@ export default function NewClaimPage() {
                 <div className="h-10 rounded-lg bg-gray-100 animate-pulse" />
               ) : (
                 <input
+                  id="claim-description"
                   type="text"
                   className={`w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 ${
                     needsVerify('vendor') ? 'border-amber-400 bg-amber-50/60' : 'border-gray-300'
@@ -475,10 +502,11 @@ export default function NewClaimPage() {
 
             {/* Remarks */}
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
+              <label htmlFor="claim-remarks" className="block text-sm font-medium text-gray-700 mb-1">
                 Notes <span className="text-gray-400">(optional)</span>
               </label>
               <textarea
+                id="claim-remarks"
                 rows={2}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 resize-none"
                 placeholder="Any additional notes..."

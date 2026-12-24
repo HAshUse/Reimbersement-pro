@@ -23,6 +23,7 @@ import {
 
 const MAX_FILES = 20;
 const MAX_BYTES = 10 * 1024 * 1024;
+const MAX_PDF_BYTES = 4 * 1024 * 1024;
 const CONCURRENCY = 3;
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'application/pdf']);
 
@@ -36,6 +37,7 @@ interface BatchRow {
   receiptKey?: string;
   mimeType?: string;
   fileHash?: string | null;
+  receiptHashSig?: string;
   isDuplicate: boolean;
   status: RowStatus;
   errorMessage?: string;
@@ -97,6 +99,7 @@ export default function BatchUploadPage() {
               receiptKey: res.receiptKey,
               mimeType: res.mimeType,
               fileHash: res.fileHash,
+              receiptHashSig: res.receiptHashSig,
               isDuplicate: res.isDuplicate || batchDup,
               status: 'failed',
               errorMessage: res.extractionError || 'Extraction failed',
@@ -117,6 +120,7 @@ export default function BatchUploadPage() {
             receiptKey: res.receiptKey,
             mimeType: res.mimeType,
             fileHash: res.fileHash,
+            receiptHashSig: res.receiptHashSig,
             isDuplicate: res.isDuplicate || batchDup,
             status: hasLowOrMissing ? 'needs_review' : 'ready',
             errorMessage: undefined,
@@ -177,7 +181,8 @@ export default function BatchUploadPage() {
 
     for (const file of accepted) {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const invalidSize = file.size > MAX_BYTES;
+      const invalidSize =
+        file.type === 'application/pdf' ? file.size > MAX_PDF_BYTES : file.size > MAX_BYTES;
       const invalidType = Boolean(file.type && !ALLOWED_MIME.has(file.type));
 
       newRows.push({
@@ -188,7 +193,9 @@ export default function BatchUploadPage() {
         isDuplicate: false,
         status: invalidSize || invalidType ? 'failed' : 'reading',
         errorMessage: invalidSize
-          ? 'Exceeds 10 MB limit'
+          ? file.type === 'application/pdf'
+            ? 'PDF exceeds 4 MB limit'
+            : 'Exceeds 10 MB limit'
           : invalidType
           ? 'Only JPG, PNG, PDF allowed'
           : undefined,
@@ -247,6 +254,7 @@ export default function BatchUploadPage() {
         aiExtracted: r.aiExtracted,
         aiConfidence: r.confidence,
         fileHash: r.fileHash ?? null,
+        receiptHashSig: r.receiptHashSig,
       }));
       return api.createBatchClaims({ mode, claims: payload });
     },
@@ -347,7 +355,7 @@ export default function BatchUploadPage() {
                 Drop up to {MAX_FILES} receipts here, or tap to select files
               </p>
               <p className="text-xs text-stone-500 mt-1">
-                JPG, PNG, PDF up to 10 MB each ({rows.length}/{MAX_FILES} added)
+                JPG/PNG up to 10 MB (auto-compressed), PDF up to 4 MB ({rows.length}/{MAX_FILES} added)
               </p>
             </>
           )}

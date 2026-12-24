@@ -1,10 +1,12 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   XCircle,
   Eye,
   FileText,
@@ -46,6 +48,8 @@ export default function AdminDashboard() {
   const [deptFilter, setDeptFilter] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
 
   const [viewingClaim, setViewingClaim] = useState<Claim | null>(null);
   const [noteModal, setNoteModal] = useState<{ claim: Claim; action: 'APPROVED' | 'REJECTED' } | null>(null);
@@ -61,30 +65,39 @@ export default function AdminDashboard() {
     queryFn: () => api.getActiveWindow(),
   });
 
-  const { data: claims, isLoading } = useQuery({
-    queryKey: ['admin-claims', statusFilter, categoryFilter],
+  const filterParams = {
+    isDraft: 'false',
+    ...(statusFilter && { status: statusFilter }),
+    ...(categoryFilter && { category: categoryFilter }),
+    ...(deptFilter && { department: deptFilter }),
+    ...(fromDate && { fromDate }),
+    ...(toDate && { toDate }),
+  };
+
+  const { data: claimsRes, isLoading } = useQuery({
+    queryKey: ['admin-claims', statusFilter, categoryFilter, deptFilter, fromDate, toDate, page],
     queryFn: () =>
-      api.getClaims({
-        ...(statusFilter && { status: statusFilter }),
-        ...(categoryFilter && { category: categoryFilter }),
+      api.getClaimsPaginated({
+        ...filterParams,
+        page: String(page),
+        limit: String(pageSize),
       }),
   });
 
-  const departments = useMemo(() => {
-    const set = new Set<string>();
-    claims?.forEach((c) => {
-      if (c.employee?.department) set.add(c.employee.department);
-    });
-    return Array.from(set).sort();
-  }, [claims]);
+  const claims = claimsRes?.data ?? [];
+  const pagination = claimsRes?.pagination ?? { page, limit: pageSize, total: 0, totalPages: 1 };
+  const departments = claimsRes?.departments ?? [];
 
-  const filteredClaims = useMemo(() => {
-    return (claims || [])
-      .filter((c) => !c.isDraftVault)
-      .filter((c) => !deptFilter || c.employee?.department === deptFilter)
-      .filter((c) => !fromDate || c.expenseDate.slice(0, 10) >= fromDate)
-      .filter((c) => !toDate || c.expenseDate.slice(0, 10) <= toDate);
-  }, [claims, deptFilter, fromDate, toDate]);
+  const updateFilter = (setter: (value: string) => void) => (value: string) => {
+    setter(value);
+    setPage(1);
+    setSelectedIds([]);
+  };
+
+  const goToPage = (nextPage: number) => {
+    setPage(nextPage);
+    setSelectedIds([]);
+  };
 
   const { mutate: updateStatus, isPending: isUpdating } = useMutation({
     mutationFn: ({ id, status, notes }: { id: string; status: string; notes?: string }) =>
@@ -143,12 +156,14 @@ export default function AdminDashboard() {
     setNoteModal({ claim, action: 'REJECTED' });
   };
 
-  const handleExportCsv = () => {
-    if (!filteredClaims.length) return;
+  const handleExportCsv = async () => {
+    if (!pagination.total) return;
+    const allFiltered = await api.getClaims({ ...filterParams, limit: '200' });
+    if (!allFiltered.length) return;
     downloadCsv(
       `reimbursepro-claims-${new Date().toISOString().slice(0, 10)}.csv`,
       ['Date', 'Employee', 'Department', 'Category', 'Description', 'Amount (INR)', 'Flagged', 'Status'],
-      filteredClaims.map((c) => [
+      allFiltered.map((c) => [
         formatDate(c.expenseDate),
         c.employee?.name || '',
         c.employee?.department || '',
@@ -170,7 +185,7 @@ export default function AdminDashboard() {
             <p className="text-sm text-slate-500 mt-1">Review claims, inspect receipts, and manage upload windows.</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={handleExportCsv} disabled={!filteredClaims.length} className="min-h-[40px]">
+            <Button variant="outline" onClick={handleExportCsv} disabled={!pagination.total} className="min-h-[40px]">
               <Download className="w-4 h-4 mr-1.5" aria-hidden="true" />
               Export CSV
             </Button>
@@ -206,7 +221,7 @@ export default function AdminDashboard() {
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
           <div className="p-5 border-b border-slate-100 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-semibold text-slate-900">All Claims ({filteredClaims.length})</h2>
+              <h2 className="font-semibold text-slate-900">All Claims ({pagination.total})</h2>
               {selectedIds.length > 0 && (
                 <Button
                   size="sm"
@@ -223,7 +238,7 @@ export default function AdminDashboard() {
               <select
                 aria-label="Filter by status"
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
+                onChange={(e) => updateFilter(setStatusFilter)(e.target.value)}
                 className="w-full sm:w-auto min-h-[42px] text-sm border border-border rounded-lg px-3 py-2 bg-white"
               >
                 <option value="">All Status</option>
@@ -235,7 +250,7 @@ export default function AdminDashboard() {
               <select
                 aria-label="Filter by category"
                 value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
+                onChange={(e) => updateFilter(setCategoryFilter)(e.target.value)}
                 className="w-full sm:w-auto min-h-[42px] text-sm border border-border rounded-lg px-3 py-2 bg-white"
               >
                 <option value="">All Categories</option>
@@ -247,7 +262,7 @@ export default function AdminDashboard() {
               <select
                 aria-label="Filter by department"
                 value={deptFilter}
-                onChange={(e) => setDeptFilter(e.target.value)}
+                onChange={(e) => updateFilter(setDeptFilter)(e.target.value)}
                 className="col-span-2 sm:col-span-1 w-full sm:w-auto min-h-[42px] text-sm border border-border rounded-lg px-3 py-2 bg-white"
               >
                 <option value="">All Departments</option>
@@ -263,7 +278,7 @@ export default function AdminDashboard() {
                   type="date"
                   aria-label="From date"
                   value={fromDate}
-                  onChange={(e) => setFromDate(e.target.value)}
+                  onChange={(e) => updateFilter(setFromDate)(e.target.value)}
                   className="w-full sm:w-auto min-h-[42px] text-sm border border-border rounded-lg px-3 py-2 bg-white tabular-nums"
                 />
               </div>
@@ -274,7 +289,7 @@ export default function AdminDashboard() {
                   type="date"
                   aria-label="To date"
                   value={toDate}
-                  onChange={(e) => setToDate(e.target.value)}
+                  onChange={(e) => updateFilter(setToDate)(e.target.value)}
                   className="w-full sm:w-auto min-h-[42px] text-sm border border-border rounded-lg px-3 py-2 bg-white tabular-nums"
                 />
               </div>
@@ -285,10 +300,10 @@ export default function AdminDashboard() {
           <div className="lg:hidden divide-y divide-border">
             {isLoading ? (
               <p className="text-center py-12 text-stone-400 text-sm">Loading claims...</p>
-            ) : filteredClaims.length === 0 ? (
+            ) : claims.length === 0 ? (
               <p className="text-center py-12 text-stone-400 text-sm">No claims match your filters</p>
             ) : (
-              filteredClaims.map((claim) => (
+              claims.map((claim) => (
                 <div key={claim.id} className={`p-4 space-y-3 ${claim.isFlagged ? 'bg-amber-50/50' : ''}`}>
                   <div className="flex items-start gap-3">
                     {claim.status === 'SUBMITTED' && !claim.isFlagged && (
@@ -350,13 +365,13 @@ export default function AdminDashboard() {
                       type="checkbox"
                       aria-label="Select all submitted unflagged claims"
                       checked={(() => {
-                        const selectable = filteredClaims.filter((c) => c.status === 'SUBMITTED' && !c.isFlagged);
+                        const selectable = claims.filter((c) => c.status === 'SUBMITTED' && !c.isFlagged);
                         return selectable.length > 0 && selectable.every((c) => selectedIds.includes(c.id));
                       })()}
                       onChange={(e) =>
                         setSelectedIds(
                           e.target.checked
-                            ? filteredClaims.filter((c) => c.status === 'SUBMITTED' && !c.isFlagged).map((c) => c.id)
+                            ? claims.filter((c) => c.status === 'SUBMITTED' && !c.isFlagged).map((c) => c.id)
                             : []
                         )
                       }
@@ -374,10 +389,10 @@ export default function AdminDashboard() {
               <tbody className="divide-y divide-slate-100">
                 {isLoading ? (
                   <tr><td colSpan={8} className="text-center py-12 text-slate-400">Loading claims...</td></tr>
-                ) : filteredClaims.length === 0 ? (
+                ) : claims.length === 0 ? (
                   <tr><td colSpan={8} className="text-center py-12 text-slate-400">No claims match your filters</td></tr>
                 ) : (
-                  filteredClaims.map((claim) => (
+                  claims.map((claim) => (
                     <tr key={claim.id} className={`hover:bg-slate-50/60 transition-colors ${claim.isFlagged ? 'bg-amber-50/40' : ''}`}>
                       <td className="px-4 py-4">
                         {claim.status === 'SUBMITTED' && !claim.isFlagged && (
@@ -452,6 +467,43 @@ export default function AdminDashboard() {
               </tbody>
             </table>
           </div>
+
+          {/* Pagination */}
+          {pagination.total > 0 && (
+            <div className="px-5 py-3.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
+              <p className="tabular-nums">
+                Showing {(pagination.page - 1) * pagination.limit + 1}–
+                {Math.min(pagination.page * pagination.limit, pagination.total)} of {pagination.total}
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={pagination.page <= 1 || isLoading}
+                  onClick={() => goToPage(pagination.page - 1)}
+                  className="min-h-[36px]"
+                >
+                  <ChevronLeft className="w-4 h-4 mr-1" aria-hidden="true" />
+                  Previous
+                </Button>
+                <span className="px-2 text-xs font-medium text-slate-700 tabular-nums">
+                  Page {pagination.page} of {pagination.totalPages}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={pagination.page >= pagination.totalPages || isLoading}
+                  onClick={() => goToPage(pagination.page + 1)}
+                  className="min-h-[36px]"
+                >
+                  Next
+                  <ChevronRight className="w-4 h-4 ml-1" aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* In-App Receipt Viewer Modal */}

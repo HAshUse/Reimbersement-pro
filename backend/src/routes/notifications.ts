@@ -1,7 +1,6 @@
 import { Router, Response } from 'express';
 import prisma from '../lib/prisma';
-import { demoStore, isDemoMode } from '../lib/demoStore';
-import { authenticate, requireAdmin, AuthRequest } from '../middleware/auth';
+import { authenticate, AuthRequest } from '../middleware/auth';
 
 const router = Router();
 router.use(authenticate);
@@ -9,12 +8,6 @@ router.use(authenticate);
 // GET /api/notifications - Get user's notifications
 router.get('/', async (req: AuthRequest, res: Response) => {
   try {
-    if (isDemoMode()) {
-      const notifications = demoStore.notifications.filter((n) => n.userId === req.user!.id);
-      const unreadCount = notifications.filter((n) => !n.isRead).length;
-      res.json({ notifications, unreadCount });
-      return;
-    }
     const notifications = await prisma.notification.findMany({
       where: { userId: req.user!.id },
       orderBy: { createdAt: 'desc' },
@@ -35,16 +28,6 @@ router.get('/', async (req: AuthRequest, res: Response) => {
 router.patch('/mark-read', async (req: AuthRequest, res: Response) => {
   try {
     const { ids } = req.body;
-
-    if (isDemoMode()) {
-      demoStore.notifications.forEach((n) => {
-        if (n.userId === req.user!.id && (!Array.isArray(ids) || ids.length === 0 || ids.includes(n.id))) {
-          n.isRead = true;
-        }
-      });
-      res.json({ success: true });
-      return;
-    }
 
     if (Array.isArray(ids) && ids.length > 0) {
       await prisma.notification.updateMany({

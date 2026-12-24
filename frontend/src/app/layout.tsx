@@ -23,6 +23,7 @@ export const metadata: Metadata = {
   manifest: '/manifest.json',
   icons: { icon: '/favicon.ico' },
   appleWebApp: { capable: true, title: 'ReimbursePro', statusBarStyle: 'default' },
+  other: { 'mobile-web-app-capable': 'yes' },
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
