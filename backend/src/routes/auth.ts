@@ -13,15 +13,17 @@ const DUMMY_HASH_PROMISE = hashPassword('timing-dummy-value-never-matches');
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: 5,
+  skipSuccessfulRequests: true,
   // Key by email because web logins arrive server-to-server from NextAuth's shared IP
+  // shortcut: default in-memory store resets on restart; swap to Redis/Postgres if scaling beyond one instance
   keyGenerator: (req) => {
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     return email || req.ip || 'anon';
   },
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Too many login attempts for this account, please try again later.' },
+  message: { error: 'Too many failed login attempts for this account. Please try again in 15 minutes.' },
 });
 
 const googleAuthSchema = z.object({

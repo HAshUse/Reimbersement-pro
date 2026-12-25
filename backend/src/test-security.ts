@@ -60,20 +60,21 @@ async function runSecurityTests() {
     });
     assert.strictEqual(unauthClaim.status, 401, 'Expected 401 for unauthenticated claim create');
 
-    // 7. Per-email login limiter must not block a different email after 10 bad attempts on one email
-    for (let i = 0; i < 10; i++) {
-      await fetch(`${base}/api/auth/login`, {
+    // 7. Per-email login limiter blocks after 5 failed attempts without affecting other emails
+    for (let i = 0; i < 5; i++) {
+      const attempt = await fetch(`${base}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: 'spam@example.com', password: '' }),
       });
+      assert.strictEqual(attempt.status, 400, `Expected attempt ${i + 1} to not be rate-limited yet`);
     }
     const blockedEmail = await fetch(`${base}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: 'spam@example.com', password: '' }),
     });
-    assert.strictEqual(blockedEmail.status, 429, 'Expected 429 after 10 attempts for same email');
+    assert.strictEqual(blockedEmail.status, 429, 'Expected 429 after 5 failed attempts for same email');
     const otherEmail = await fetch(`${base}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

@@ -6,6 +6,10 @@ class ServerWakingError extends CredentialsSignin {
   code = 'server_waking';
 }
 
+class RateLimitedError extends CredentialsSignin {
+  code = 'rate_limited';
+}
+
 async function exchangeGoogleUser(profile: {
   sub?: string | null;
   email?: string | null;
@@ -62,6 +66,9 @@ const emailPasswordProvider = Credentials({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
       });
+      if (res.status === 429) {
+        throw new RateLimitedError();
+      }
       if (res.status >= 500) {
         throw new ServerWakingError();
       }
@@ -76,7 +83,7 @@ const emailPasswordProvider = Credentials({
         accessToken,
       } as any;
     } catch (error) {
-      if (error instanceof ServerWakingError) throw error;
+      if (error instanceof ServerWakingError || error instanceof RateLimitedError) throw error;
       console.error('Login failed:', error);
       throw new ServerWakingError();
     }

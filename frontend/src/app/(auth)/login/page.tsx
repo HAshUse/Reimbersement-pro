@@ -73,11 +73,13 @@ export default function LoginPage() {
       });
 
       if (!res || res.error) {
-        const isServerWaking = (res as { code?: string } | undefined)?.code === 'server_waking';
+        const errorCode = (res as { code?: string } | undefined)?.code;
         setFormError(
-          isServerWaking
-            ? 'The server is still waking up. Please wait a few seconds and try again.'
-            : 'Invalid email or password, or your account is deactivated.'
+          errorCode === 'rate_limited'
+            ? 'Too many failed attempts. Please wait 15 minutes before trying again.'
+            : errorCode === 'server_waking'
+              ? 'The server is still waking up. Please wait a few seconds and try again.'
+              : 'Invalid email or password, or your account is deactivated.'
         );
         setWakingUp(false);
         setPendingAction(null);
