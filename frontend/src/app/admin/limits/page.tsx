@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { SlidersHorizontal, Save } from 'lucide-react';
+import { Save } from 'lucide-react';
 import { AppShell } from '@/components/shared/AppShell';
 import { CategoryBadge } from '@/components/shared/Badges';
 import { api } from '@/lib/api';
@@ -50,18 +50,20 @@ export default function SpendingLimitsPage() {
     <AppShell>
       <div className="max-w-3xl mx-auto space-y-6 animate-fade-in">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2 tracking-tight">
-            <SlidersHorizontal className="w-6 h-6 text-blue-600" aria-hidden="true" />
-            Spending Limits
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">
+          <h1 className="text-2xl font-semibold text-stone-900 tracking-tight">Spending Limits</h1>
+          <p className="text-sm text-stone-500 mt-1">
             Set monthly per-employee caps per category. Claims exceeding the cap are automatically flagged for an Admin note.
           </p>
         </div>
 
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm divide-y divide-slate-100">
+        <div className="bg-white rounded-xl border border-border shadow-[0_1px_2px_rgba(15,23,42,0.03)] divide-y divide-border">
           {isLoading ? (
-            <div className="p-8 text-center text-slate-400">Loading spending limits...</div>
+            [0, 1, 2, 3].map((i) => (
+              <div key={i} className="p-4 flex items-center justify-between gap-4">
+                <div className="skeleton h-6 w-24 rounded-md" />
+                <div className="skeleton h-9 w-40 rounded-lg" />
+              </div>
+            ))
           ) : (
             ALL_CATEGORIES.map((category) => {
               const val = caps[category] ?? '';
@@ -81,7 +83,7 @@ export default function SpendingLimitsPage() {
                       placeholder="No cap"
                       value={val}
                       onChange={(e) => setCaps((prev) => ({ ...prev, [category]: e.target.value }))}
-                      className="w-32 border border-slate-300 rounded-lg px-3 py-1.5 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      className="w-32 border border-input rounded-lg px-3 py-1.5 text-base sm:text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-ring"
                     />
                     <Button
                       size="sm"

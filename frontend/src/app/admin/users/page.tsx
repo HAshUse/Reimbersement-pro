@@ -32,19 +32,27 @@ export default function UsersPage() {
     <AppShell>
       <div className="max-w-4xl mx-auto space-y-6 animate-fade-in">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">User Management</h1>
-          <p className="text-sm text-slate-500 mt-1">Manage employee roles and account access.</p>
+          <h1 className="text-2xl font-semibold text-stone-900 tracking-tight">User Management</h1>
+          <p className="text-sm text-stone-500 mt-1">Manage employee roles and account access.</p>
         </div>
 
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
-          <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-            <h2 className="font-semibold text-slate-900">All Users</h2>
-            <span className="text-sm text-slate-500 tabular-nums">{users?.length || 0} users</span>
+        <div className="bg-white rounded-xl border border-border shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="px-5 py-4 border-b border-border flex items-center justify-between">
+            <h2 className="text-base font-semibold text-stone-900">All Users</h2>
+            <span className="text-sm text-stone-500 tabular-nums">{users?.length || 0} users</span>
           </div>
           {/* Mobile card list */}
           <div className="md:hidden divide-y divide-border">
             {isLoading ? (
-              <p className="text-center py-12 text-stone-400 text-sm">Loading...</p>
+              [0, 1, 2].map((i) => (
+                <div key={i} className="p-4 flex items-center gap-3">
+                  <div className="skeleton w-9 h-9 rounded-full flex-shrink-0" />
+                  <div className="flex-1 space-y-2">
+                    <div className="skeleton h-4 w-32" />
+                    <div className="skeleton h-3 w-44" />
+                  </div>
+                </div>
+              ))
             ) : users?.map((user) => (
               <div key={user.id} className="p-4 flex flex-col gap-3">
                 <div className="flex items-center gap-3">
@@ -96,7 +104,16 @@ export default function UsersPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {isLoading ? (
-                  <tr><td colSpan={6} className="text-center py-12 text-slate-400">Loading...</td></tr>
+                  [0, 1, 2].map((i) => (
+                    <tr key={i}>
+                      <td className="px-5 py-4"><div className="skeleton h-4 w-44" /></td>
+                      <td className="px-5 py-4"><div className="skeleton h-4 w-20" /></td>
+                      <td className="px-5 py-4"><div className="skeleton h-6 w-20 rounded-full" /></td>
+                      <td className="px-5 py-4"><div className="skeleton h-4 w-8" /></td>
+                      <td className="px-5 py-4"><div className="skeleton h-4 w-20" /></td>
+                      <td className="px-5 py-4"><div className="skeleton h-6 w-14" /></td>
+                    </tr>
+                  ))
                 ) : users?.map((user) => (
                   <tr key={user.id} className="hover:bg-slate-50/60 transition-colors">
                     <td className="px-5 py-4">
@@ -110,7 +127,7 @@ export default function UsersPage() {
                     </td>
                     <td className="px-5 py-4 text-sm text-slate-600">{user.department || '—'}</td>
                     <td className="px-5 py-4">
-                      <span className={`status-pill ${user.role === 'ADMIN' ? 'bg-indigo-100 text-indigo-700' : 'status-submitted'}`}>
+                      <span className={`status-pill ${user.role === 'ADMIN' ? 'bg-[#14213d] text-white' : 'status-submitted'}`}>
                         {user.role === 'ADMIN' ? (
                           <><ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" /> Admin</>
                         ) : (
@@ -130,7 +147,7 @@ export default function UsersPage() {
                             title="Promote to Admin"
                             aria-label={`Promote ${user.name} to Admin`}
                             onClick={() => updateUser({ id: user.id, data: { role: 'ADMIN' } })}
-                            className="p-2 rounded-lg text-indigo-600 hover:bg-indigo-50 transition-colors"
+                            className="p-2 rounded-lg text-[#14213d] hover:bg-stone-100 transition-colors"
                           >
                             <Shield className="w-4 h-4" />
                           </button>

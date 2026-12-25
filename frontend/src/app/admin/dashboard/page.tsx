@@ -26,14 +26,28 @@ import { CATEGORY_CONFIG, STATUS_CONFIG, downloadCsv, formatCurrency, formatDate
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/use-toast';
 
-function StatCard({ label, value, icon: Icon, color }: { label: string; value: string | number; icon: React.ComponentType<{ className?: string }>; color: string }) {
+function StatCard({
+  label,
+  value,
+  icon: Icon,
+  isLoading,
+}: {
+  label: string;
+  value: string | number;
+  icon: React.ComponentType<{ className?: string }>;
+  isLoading?: boolean;
+}) {
   return (
     <div className="stat-card">
-      <div className={`inline-flex p-2.5 rounded-lg ${color} mb-3`}>
-        <Icon className="w-5 h-5" aria-hidden="true" />
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <p className="text-xs font-medium text-stone-500">{label}</p>
+        <Icon className="w-4 h-4 text-stone-400 flex-shrink-0" aria-hidden="true" />
       </div>
-      <p className="text-2xl font-bold text-slate-900 tabular-nums">{value}</p>
-      <p className="text-sm text-slate-500 mt-1">{label}</p>
+      {isLoading ? (
+        <div className="skeleton h-8 w-20" />
+      ) : (
+        <p className="text-2xl font-semibold text-stone-900 tracking-tight tabular-nums">{value}</p>
+      )}
     </div>
   );
 }
@@ -55,7 +69,7 @@ export default function AdminDashboard() {
   const [noteModal, setNoteModal] = useState<{ claim: Claim; action: 'APPROVED' | 'REJECTED' } | null>(null);
   const [adminNote, setAdminNote] = useState('');
 
-  const { data: overview } = useQuery({
+  const { data: overview, isLoading: overviewLoading } = useQuery({
     queryKey: ['analytics-overview'],
     queryFn: () => api.getAnalyticsOverview(),
   });
@@ -142,6 +156,18 @@ export default function AdminDashboard() {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
+  const hasActiveFilters = Boolean(statusFilter || categoryFilter || deptFilter || fromDate || toDate);
+
+  const clearFilters = () => {
+    setStatusFilter('');
+    setCategoryFilter('');
+    setDeptFilter('');
+    setFromDate('');
+    setToDate('');
+    setPage(1);
+    setSelectedIds([]);
+  };
+
   const handleApproveClick = (claim: Claim) => {
     if (claim.isFlagged) {
       setAdminNote(claim.adminNotes || '');
@@ -158,7 +184,19 @@ export default function AdminDashboard() {
 
   const handleExportCsv = async () => {
     if (!pagination.total) return;
-    const allFiltered = await api.getClaims({ ...filterParams, limit: '200' });
+    const allFiltered: Claim[] = [];
+    let currentPage = 1;
+    let totalPages = 1;
+    while (currentPage <= totalPages) {
+      const res = await api.getClaimsPaginated({
+        ...filterParams,
+        page: String(currentPage),
+        limit: '200',
+      });
+      allFiltered.push(...res.data);
+      totalPages = res.pagination.totalPages;
+      currentPage++;
+    }
     if (!allFiltered.length) return;
     downloadCsv(
       `reimbursepro-claims-${new Date().toISOString().slice(0, 10)}.csv`,
@@ -181,8 +219,8 @@ export default function AdminDashboard() {
       <div className="space-y-6 animate-fade-in">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Finance Admin Overview</h1>
-            <p className="text-sm text-slate-500 mt-1">Review claims, inspect receipts, and manage upload windows.</p>
+            <h1 className="text-2xl font-semibold text-stone-900 tracking-tight">Finance Admin Overview</h1>
+            <p className="text-sm text-stone-500 mt-1">Review claims, inspect receipts, and manage upload windows.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={handleExportCsv} disabled={!pagination.total} className="min-h-[40px]">
@@ -211,17 +249,17 @@ export default function AdminDashboard() {
 
         {/* KPI Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <StatCard label="Total Claims" value={overview?.totalClaims || 0} icon={FileText} color="text-blue-700 bg-blue-50" />
-          <StatCard label="Pending Review" value={overview?.pendingClaims || 0} icon={Clock} color="text-amber-700 bg-amber-50" />
-          <StatCard label="Approved" value={overview?.approvedClaims || 0} icon={CheckCircle2} color="text-emerald-700 bg-emerald-50" />
-          <StatCard label="Total Paid Out" value={formatCurrency(overview?.totalPayout || 0)} icon={TrendingUp} color="text-indigo-700 bg-indigo-50" />
+          <StatCard label="Total Claims" value={overview?.totalClaims || 0} icon={FileText} isLoading={overviewLoading} />
+          <StatCard label="Pending Review" value={overview?.pendingClaims || 0} icon={Clock} isLoading={overviewLoading} />
+          <StatCard label="Approved" value={overview?.approvedClaims || 0} icon={CheckCircle2} isLoading={overviewLoading} />
+          <StatCard label="Total Paid Out" value={formatCurrency(overview?.totalPayout || 0)} icon={TrendingUp} isLoading={overviewLoading} />
         </div>
 
         {/* Claims Table */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
-          <div className="p-5 border-b border-slate-100 space-y-3">
+        <div className="bg-white rounded-xl border border-border shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="p-5 border-b border-border space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-semibold text-slate-900">All Claims ({pagination.total})</h2>
+              <h2 className="text-base font-semibold text-stone-900 tabular-nums">All Claims ({pagination.total})</h2>
               {selectedIds.length > 0 && (
                 <Button
                   size="sm"
@@ -236,6 +274,8 @@ export default function AdminDashboard() {
 
             <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-end gap-2">
               <select
+                id="filter-status"
+                name="status"
                 aria-label="Filter by status"
                 value={statusFilter}
                 onChange={(e) => updateFilter(setStatusFilter)(e.target.value)}
@@ -248,6 +288,8 @@ export default function AdminDashboard() {
               </select>
 
               <select
+                id="filter-category"
+                name="category"
                 aria-label="Filter by category"
                 value={categoryFilter}
                 onChange={(e) => updateFilter(setCategoryFilter)(e.target.value)}
@@ -260,6 +302,8 @@ export default function AdminDashboard() {
               </select>
 
               <select
+                id="filter-department"
+                name="department"
                 aria-label="Filter by department"
                 value={deptFilter}
                 onChange={(e) => updateFilter(setDeptFilter)(e.target.value)}
@@ -299,9 +343,31 @@ export default function AdminDashboard() {
           {/* Mobile & Tablet Approval Cards */}
           <div className="lg:hidden divide-y divide-border">
             {isLoading ? (
-              <p className="text-center py-12 text-stone-400 text-sm">Loading claims...</p>
+              <div className="divide-y divide-border" aria-label="Loading claims">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="p-4 space-y-2.5">
+                    <div className="flex justify-between gap-3">
+                      <div className="skeleton h-4 w-32" />
+                      <div className="skeleton h-4 w-16" />
+                    </div>
+                    <div className="skeleton h-3.5 w-48 max-w-full" />
+                    <div className="flex gap-2">
+                      <div className="skeleton h-6 w-20 rounded-md" />
+                      <div className="skeleton h-6 w-20 rounded-full" />
+                    </div>
+                  </div>
+                ))}
+              </div>
             ) : claims.length === 0 ? (
-              <p className="text-center py-12 text-stone-400 text-sm">No claims match your filters</p>
+              <div className="py-12 px-4 text-center">
+                <FileText className="w-9 h-9 text-stone-300 mx-auto mb-2.5" aria-hidden="true" />
+                <p className="text-sm font-medium text-stone-700">No claims match your filters</p>
+                {hasActiveFilters && (
+                  <Button type="button" variant="outline" size="sm" onClick={clearFilters} className="mt-3 min-h-[38px]">
+                    Clear filters
+                  </Button>
+                )}
+              </div>
             ) : (
               claims.map((claim) => (
                 <div key={claim.id} className={`p-4 space-y-3 ${claim.isFlagged ? 'bg-amber-50/50' : ''}`}>
@@ -388,9 +454,30 @@ export default function AdminDashboard() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {isLoading ? (
-                  <tr><td colSpan={8} className="text-center py-12 text-slate-400">Loading claims...</td></tr>
+                  [0, 1, 2, 3, 4].map((i) => (
+                    <tr key={i}>
+                      <td className="px-4 py-4"><div className="skeleton h-4 w-4" /></td>
+                      <td className="px-4 py-4"><div className="skeleton h-4 w-28" /></td>
+                      <td className="px-4 py-4"><div className="skeleton h-6 w-20 rounded-md" /></td>
+                      <td className="px-4 py-4"><div className="skeleton h-4 w-40" /></td>
+                      <td className="px-4 py-4"><div className="skeleton h-4 w-16 ml-auto" /></td>
+                      <td className="px-4 py-4"><div className="skeleton h-4 w-20" /></td>
+                      <td className="px-4 py-4"><div className="skeleton h-6 w-20 rounded-full" /></td>
+                      <td className="px-4 py-4"><div className="skeleton h-6 w-14" /></td>
+                    </tr>
+                  ))
                 ) : claims.length === 0 ? (
-                  <tr><td colSpan={8} className="text-center py-12 text-slate-400">No claims match your filters</td></tr>
+                  <tr>
+                    <td colSpan={8} className="text-center py-12">
+                      <FileText className="w-9 h-9 text-stone-300 mx-auto mb-2.5" aria-hidden="true" />
+                      <p className="text-sm font-medium text-stone-700">No claims match your filters</p>
+                      {hasActiveFilters && (
+                        <Button type="button" variant="outline" size="sm" onClick={clearFilters} className="mt-3 min-h-[36px]">
+                          Clear filters
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
                 ) : (
                   claims.map((claim) => (
                     <tr key={claim.id} className={`hover:bg-slate-50/60 transition-colors ${claim.isFlagged ? 'bg-amber-50/40' : ''}`}>
@@ -432,7 +519,7 @@ export default function AdminDashboard() {
                               title="Inspect receipt"
                               aria-label="Inspect receipt"
                               onClick={() => setViewingClaim(claim)}
-                              className="p-2 rounded-lg text-blue-600 hover:bg-blue-50 min-w-[36px] min-h-[36px] flex items-center justify-center"
+                              className="p-2 rounded-lg text-[#14213d] hover:bg-stone-100 min-w-[36px] min-h-[36px] flex items-center justify-center"
                             >
                               <Eye className="w-4 h-4" />
                             </button>
@@ -547,7 +634,7 @@ export default function AdminDashboard() {
                 value={adminNote}
                 onChange={(e) => setAdminNote(e.target.value)}
                 placeholder={noteModal.action === 'APPROVED' ? 'Explain why this over-limit claim is approved...' : 'Reason for rejection (optional)...'}
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full border border-input rounded-lg px-3 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-ring"
               />
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => setNoteModal(null)}>Cancel</Button>

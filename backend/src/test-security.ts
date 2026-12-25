@@ -81,6 +81,14 @@ async function runSecurityTests() {
     });
     assert.strictEqual(otherEmail.status, 400, 'Expected other email not to share the rate limit bucket');
 
+    // 8. /api/auth/refresh rejects non-string refreshToken with 400
+    const badRefresh = await fetch(`${base}/api/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken: { nested: true } }),
+    });
+    assert.strictEqual(badRefresh.status, 400, 'Expected 400 for non-string refreshToken');
+
     console.log('✅ DB-free security unit tests passed.');
   } finally {
     server.close();

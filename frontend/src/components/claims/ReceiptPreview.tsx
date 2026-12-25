@@ -42,11 +42,11 @@ export function ReceiptPreview({ url, mimeType, fileName, className = 'h-80' }: 
           href={openUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 hover:underline"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#14213d] hover:underline"
         >
-          <FileText className="w-3.5 h-3.5" />
+          <FileText className="w-3.5 h-3.5" aria-hidden="true" />
           Download PDF
-          <ExternalLink className="w-3 h-3" />
+          <ExternalLink className="w-3 h-3" aria-hidden="true" />
         </a>
       </div>
     );
@@ -54,17 +54,17 @@ export function ReceiptPreview({ url, mimeType, fileName, className = 'h-80' }: 
 
   return (
     <div className="space-y-2">
-      <div className={`w-full rounded-lg border border-gray-200 bg-gray-50 overflow-hidden flex items-center justify-center ${className}`}>
+      <div className={`w-full rounded-lg border border-border bg-stone-50 overflow-hidden flex items-center justify-center ${className}`}>
         <img src={safeUrl} alt={fileName || 'Receipt preview'} className="max-h-full max-w-full object-contain" />
       </div>
       <a
         href={safeUrl}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 hover:underline"
+        className="inline-flex items-center gap-1.5 text-xs font-medium text-[#14213d] hover:underline"
       >
         Open full image
-        <ExternalLink className="w-3 h-3" />
+        <ExternalLink className="w-3 h-3" aria-hidden="true" />
       </a>
     </div>
   );

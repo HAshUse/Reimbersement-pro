@@ -15,14 +15,11 @@ const limitSchema = z.object({
 // GET /api/limits - List current monthly spending limit per category
 router.get('/', async (_req: AuthRequest, res: Response) => {
   try {
-    const rows = await prisma.spendingLimit.findMany({ orderBy: { createdAt: 'desc' } });
-    const latest = new Map<string, { category: string; monthlyLimit: number }>();
-    for (const row of rows) {
-      if (!latest.has(row.category)) {
-        latest.set(row.category, { category: row.category, monthlyLimit: Number(row.monthlyLimit) });
-      }
-    }
-    res.json(Array.from(latest.values()));
+    const rows = await prisma.spendingLimit.findMany({
+      distinct: ['category'],
+      orderBy: { createdAt: 'desc' },
+    });
+    res.json(rows.map((row) => ({ category: row.category, monthlyLimit: Number(row.monthlyLimit) })));
   } catch {
     res.status(500).json({ error: 'Failed to fetch spending limits' });
   }

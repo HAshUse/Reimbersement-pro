@@ -126,12 +126,20 @@ router.get('/file/:key', async (req: Request, res: Response) => {
   }
 
   const frontendOrigin = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '');
+  const frameAncestors =
+    process.env.NODE_ENV === 'production'
+      ? frontendOrigin
+      : `${frontendOrigin} http://localhost:3000 http://127.0.0.1:3000`;
   const disposition = req.query.download === '1' ? 'attachment' : 'inline';
   res.removeHeader('X-Frame-Options');
-  res.setHeader(
-    'Content-Security-Policy',
-    `default-src 'none'; sandbox; frame-ancestors ${frontendOrigin}`
-  );
+  // Allow the frontend origin to render receipt images and PDFs served from the API origin
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  // Omit `sandbox` for inline PDFs so Chromium's built-in PDF viewer can render them
+  const csp =
+    file.mimeType === 'application/pdf' && disposition === 'inline'
+      ? `default-src 'none'; frame-ancestors ${frameAncestors}`
+      : `default-src 'none'; sandbox; frame-ancestors ${frameAncestors}`;
+  res.setHeader('Content-Security-Policy', csp);
   res.setHeader('Content-Type', file.mimeType);
   res.setHeader('Content-Disposition', disposition);
   res.setHeader('Cache-Control', 'private, max-age=300');

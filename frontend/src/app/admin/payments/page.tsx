@@ -61,8 +61,8 @@ export default function PaymentsPage() {
     <AppShell>
       <div className="max-w-4xl mx-auto space-y-6 animate-fade-in">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Payment Processing</h1>
-          <p className="text-sm text-slate-500 mt-1">Review approved employee totals, generate vouchers, and mark payouts as paid.</p>
+          <h1 className="text-2xl font-semibold text-stone-900 tracking-tight">Payment Processing</h1>
+          <p className="text-sm text-stone-500 mt-1">Review approved employee totals, generate vouchers, and mark payouts as paid.</p>
         </div>
 
         {processedResult && (
@@ -77,8 +77,22 @@ export default function PaymentsPage() {
           </div>
         )}
 
+        {isLoading && (
+          <div className="bg-white rounded-xl border border-border p-5 space-y-4" aria-label="Loading payment summary">
+            <div className="flex justify-between gap-4">
+              <div className="space-y-2">
+                <div className="skeleton h-5 w-48" />
+                <div className="skeleton h-3.5 w-36" />
+              </div>
+              <div className="skeleton h-8 w-24" />
+            </div>
+            <div className="skeleton h-16 w-full rounded-xl" />
+            <div className="skeleton h-16 w-full rounded-xl" />
+          </div>
+        )}
+
         {summary?.window && (
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+          <div className="bg-white rounded-xl border border-border shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h2 className="font-semibold text-slate-900">{summary.window.label}</h2>
@@ -123,8 +137,8 @@ export default function PaymentsPage() {
                   key={employee.id}
                   className={`border rounded-xl p-4 transition-colors cursor-pointer ${
                     selectedEmployees.includes(employee.id)
-                      ? 'border-blue-400 bg-blue-50/40'
-                      : 'border-slate-200 hover:border-slate-300'
+                      ? 'border-[#14213d] bg-stone-50'
+                      : 'border-border hover:border-stone-300'
                   }`}
                   onClick={() => toggleEmployee(employee.id)}
                 >
@@ -177,10 +191,10 @@ export default function PaymentsPage() {
         )}
 
         {!isLoading && !summary?.window && (
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-12 text-center">
-            <FolderOpen className="w-10 h-10 text-slate-300 mx-auto mb-3" aria-hidden="true" />
-            <p className="font-medium text-slate-700">No active upload window</p>
-            <p className="text-sm text-slate-400 mt-1">Open an upload window and approve claims first.</p>
+          <div className="bg-white rounded-xl border border-border shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-12 text-center">
+            <FolderOpen className="w-10 h-10 text-stone-300 mx-auto mb-3" aria-hidden="true" />
+            <p className="font-medium text-stone-700">No active upload window</p>
+            <p className="text-sm text-stone-500 mt-1">Open an upload window and approve claims first.</p>
           </div>
         )}
 

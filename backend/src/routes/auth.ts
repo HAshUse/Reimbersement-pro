@@ -174,7 +174,7 @@ router.get('/me', authenticate, async (req: AuthRequest, res: Response) => {
 // POST /api/auth/refresh - Refresh access token
 router.post('/refresh', async (req, res: Response) => {
   const { refreshToken } = req.body;
-  if (!refreshToken) {
+  if (typeof refreshToken !== 'string' || !refreshToken) {
     res.status(400).json({ error: 'Refresh token required' });
     return;
   }

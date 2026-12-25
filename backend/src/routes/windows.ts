@@ -55,37 +55,43 @@ router.post('/', requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const data = windowSchema.parse(req.body);
 
-    // Deactivate any existing active window first
-    await prisma.uploadWindow.updateMany({
-      where: { isActive: true },
-      data: { isActive: false },
+    // Deactivate old window and create new window atomically so a failure never leaves zero active windows
+    const window = await prisma.$transaction(async (tx) => {
+      await tx.uploadWindow.updateMany({
+        where: { isActive: true },
+        data: { isActive: false },
+      });
+      return tx.uploadWindow.create({
+        data: {
+          label: data.label,
+          startDate: new Date(data.startDate),
+          endDate: new Date(data.endDate),
+          isActive: true,
+          recurrenceType: data.recurrenceType as never,
+          createdById: req.user!.id,
+        },
+      });
     });
 
-    const window = await prisma.uploadWindow.create({
-      data: {
-        label: data.label,
-        startDate: new Date(data.startDate),
-        endDate: new Date(data.endDate),
-        isActive: true,
-        recurrenceType: data.recurrenceType as never,
-        createdById: req.user!.id,
-      },
-    });
-
-    // Notify all employees that the window has opened
-    const employees = await prisma.user.findMany({
-      where: { role: 'EMPLOYEE', isActive: true },
-      select: { id: true },
-    });
-
-    await prisma.notification.createMany({
-      data: employees.map(e => ({
-        userId: e.id,
-        type: 'WINDOW_OPENING' as never,
-        title: '📂 Upload Window is Open!',
-        message: `The expense submission window "${data.label}" is now open. Submit your receipts before ${new Date(data.endDate).toLocaleDateString('en-IN')}.`,
-      })),
-    });
+    // Notify all employees (non-fatal if notification insert fails)
+    try {
+      const employees = await prisma.user.findMany({
+        where: { role: 'EMPLOYEE', isActive: true },
+        select: { id: true },
+      });
+      if (employees.length > 0) {
+        await prisma.notification.createMany({
+          data: employees.map((e) => ({
+            userId: e.id,
+            type: 'WINDOW_OPENING' as never,
+            title: 'Upload Window Open',
+            message: `The expense submission window "${data.label}" is now open. Submit your receipts before ${new Date(data.endDate).toLocaleDateString('en-IN')}.`,
+          })),
+        });
+      }
+    } catch (notifErr) {
+      console.error('Window opening notification failed:', notifErr);
+    }
 
     res.status(201).json(window);
   } catch (error) {

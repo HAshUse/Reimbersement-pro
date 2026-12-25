@@ -6,10 +6,10 @@ export function PageNotFound() {
   return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-8 w-full max-w-md text-center animate-fade-in">
-        <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-50 text-blue-600 mb-5">
+        <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-stone-100 text-[#14213d] mb-5">
           <FileQuestion className="w-7 h-7" aria-hidden="true" />
         </div>
-        <p className="text-xs font-semibold uppercase tracking-wider text-blue-600">Error 404</p>
+        <p className="text-xs font-semibold uppercase tracking-wider text-stone-500">Error 404</p>
         <h1 className="text-2xl font-bold text-slate-900 mt-1 tracking-tight">Page not found</h1>
         <p className="text-sm text-slate-500 mt-2">
           The page you are looking for does not exist or may have been moved.

@@ -79,11 +79,8 @@ export default function VaultPage() {
       <div className="max-w-3xl mx-auto space-y-6 animate-fade-in">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2 tracking-tight">
-              <Archive className="w-6 h-6 text-blue-600" aria-hidden="true" />
-              Draft Vault
-            </h1>
-            <p className="text-sm text-slate-500 mt-1">
+            <h1 className="text-2xl font-semibold text-stone-900 tracking-tight">Draft Vault</h1>
+            <p className="text-sm text-stone-500 mt-1">
               Save receipts anytime — review, edit, or confirm when an upload window opens.
             </p>
           </div>
@@ -113,12 +110,23 @@ export default function VaultPage() {
         )}
 
         {isLoading ? (
-          <div className="text-center py-16 text-slate-400">Loading vault...</div>
+          <div className="space-y-3" aria-label="Loading drafts">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="bg-white rounded-xl border border-border p-4 flex items-center gap-4">
+                <div className="skeleton h-6 w-20 rounded-md" />
+                <div className="flex-1 space-y-2">
+                  <div className="skeleton h-4 w-48 max-w-full" />
+                  <div className="skeleton h-3 w-24" />
+                </div>
+                <div className="skeleton h-5 w-16" />
+              </div>
+            ))}
+          </div>
         ) : !drafts || drafts.length === 0 ? (
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-12 text-center">
-            <Archive className="w-10 h-10 text-slate-300 mx-auto mb-3" aria-hidden="true" />
-            <p className="font-medium text-slate-700">Your Draft Vault is empty</p>
-            <p className="text-sm text-slate-400 mt-1">Save receipts here anytime — even when the upload window is closed.</p>
+          <div className="bg-white rounded-xl border border-border shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-12 text-center">
+            <Archive className="w-10 h-10 text-stone-300 mx-auto mb-3" aria-hidden="true" />
+            <p className="font-medium text-stone-700">Your Draft Vault is empty</p>
+            <p className="text-sm text-stone-500 mt-1">Save receipts here anytime — even when the upload window is closed.</p>
             <Link href="/claims/new" className="inline-block mt-4">
               <Button className="gradient-brand text-white min-h-[44px]">
                 <Plus className="w-4 h-4 mr-1.5" aria-hidden="true" />
@@ -131,14 +139,15 @@ export default function VaultPage() {
             {drafts.map((claim) => {
               const isEditing = editingId === claim.id;
               return (
-                <div key={claim.id} className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+                <div key={claim.id} className="bg-white rounded-xl border border-border shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-4">
                   {isEditing ? (
                     <div className="space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <select
+                          aria-label="Draft category"
                           value={editForm.category}
                           onChange={(e) => setEditForm((f) => ({ ...f, category: e.target.value }))}
-                          className="border border-slate-300 rounded-lg px-2.5 py-2 text-sm"
+                          className="border border-input rounded-lg px-2.5 py-2 text-base sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-ring"
                         >
                           {Object.entries(CATEGORY_CONFIG).map(([v, c]) => (
                             <option key={v} value={v}>{c.label}</option>
@@ -147,20 +156,22 @@ export default function VaultPage() {
                         <input
                           type="number"
                           step="0.01"
+                          aria-label="Draft amount"
                           value={editForm.amount}
                           onChange={(e) => setEditForm((f) => ({ ...f, amount: e.target.value }))}
-                          className="border border-slate-300 rounded-lg px-2.5 py-2 text-sm tabular-nums"
+                          className="border border-input rounded-lg px-2.5 py-2 text-base sm:text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-ring"
                         />
                         <input
                           type="text"
+                          aria-label="Draft description"
                           value={editForm.description}
                           onChange={(e) => setEditForm((f) => ({ ...f, description: e.target.value }))}
-                          className="border border-slate-300 rounded-lg px-2.5 py-2 text-sm"
+                          className="border border-input rounded-lg px-2.5 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                         />
                       </div>
                       <div className="flex justify-end gap-2">
                         <Button size="sm" variant="outline" onClick={() => setEditingId(null)}>
-                          <X className="w-4 h-4 mr-1" /> Cancel
+                          <X className="w-4 h-4 mr-1" aria-hidden="true" /> Cancel
                         </Button>
                         <Button
                           size="sm"
@@ -177,7 +188,7 @@ export default function VaultPage() {
                             })
                           }
                         >
-                          <Check className="w-4 h-4 mr-1" /> Save
+                          <Check className="w-4 h-4 mr-1" aria-hidden="true" /> Save
                         </Button>
                       </div>
                     </div>
@@ -185,12 +196,12 @@ export default function VaultPage() {
                     <div className="flex flex-wrap items-center gap-4">
                       <CategoryBadge category={claim.category} />
                       <div className="flex-1 min-w-[180px]">
-                        <p className="font-medium text-slate-900 truncate">{claim.description}</p>
-                        <p className="text-xs text-slate-500 tabular-nums">{formatDate(claim.expenseDate)}</p>
+                        <p className="font-medium text-stone-900 truncate">{claim.description}</p>
+                        <p className="text-xs text-stone-500 tabular-nums">{formatDate(claim.expenseDate)}</p>
                       </div>
                       <div className="text-right">
-                        <p className="font-bold text-slate-900 tabular-nums">{formatCurrency(claim.amount)}</p>
-                        <span className="text-[11px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">Draft</span>
+                        <p className="font-semibold text-stone-900 tabular-nums">{formatCurrency(claim.amount)}</p>
+                        <span className="text-[11px] text-stone-600 bg-stone-100 px-2 py-0.5 rounded-full">Draft</span>
                       </div>
                       <div className="flex items-center gap-1">
                         <button
@@ -198,7 +209,7 @@ export default function VaultPage() {
                           title="Edit draft"
                           aria-label="Edit draft"
                           onClick={() => startEdit(claim)}
-                          className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 min-w-[40px] min-h-[40px] flex items-center justify-center"
+                          className="p-2 rounded-lg text-stone-600 hover:bg-stone-100 min-w-[40px] min-h-[40px] flex items-center justify-center"
                         >
                           <Pencil className="w-4 h-4" />
                         </button>
@@ -207,7 +218,7 @@ export default function VaultPage() {
                           title="Delete draft"
                           aria-label="Delete draft"
                           onClick={() => removeDraft(claim.id)}
-                          className="p-2 rounded-lg text-red-600 hover:bg-red-50 min-w-[40px] min-h-[40px] flex items-center justify-center"
+                          className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 min-w-[40px] min-h-[40px] flex items-center justify-center"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>

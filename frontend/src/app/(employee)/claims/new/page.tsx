@@ -55,8 +55,8 @@ function FieldLabel({
       )}
       <div className="flex items-center gap-1.5">
         {autoFilled && !needsVerify && (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
-            <Sparkles className="w-2.5 h-2.5" /> Auto-filled
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-stone-100 text-stone-700 border border-stone-200">
+            <Sparkles className="w-2.5 h-2.5" aria-hidden="true" /> Auto-filled
           </span>
         )}
         {needsVerify && (
@@ -89,7 +89,7 @@ export default function NewClaimPage() {
   const [driveUrl, setDriveUrl] = useState('');
   const [success, setSuccess] = useState(false);
 
-  const { data: activeWindow } = useQuery({
+  const { data: activeWindow, isLoading: windowLoading } = useQuery({
     queryKey: ['active-window'],
     queryFn: () => api.getActiveWindow(),
   });
@@ -233,7 +233,7 @@ export default function NewClaimPage() {
     return (
       <AppShell>
         <div className="max-w-lg mx-auto text-center py-16">
-          <CheckCircle className="w-16 h-16 text-green-500 mx-auto mb-4" />
+          <CheckCircle className="w-16 h-16 text-emerald-600 mx-auto mb-4" aria-hidden="true" />
           <h2 className="text-2xl font-bold text-gray-900">
             {isDraftMode ? 'Saved to Vault!' : 'Claim Submitted!'}
           </h2>
@@ -247,12 +247,12 @@ export default function NewClaimPage() {
     <AppShell>
       <div className="max-w-5xl mx-auto space-y-6 animate-fade-in">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">New Expense Claim</h1>
-          <p className="text-gray-500 mt-1">Upload a receipt first — we&apos;ll extract the details for you to verify.</p>
+          <h1 className="text-2xl font-semibold text-stone-900 tracking-tight">New Expense Claim</h1>
+          <p className="text-sm text-stone-500 mt-1">Upload a receipt first — we&apos;ll extract the details for you to verify.</p>
         </div>
 
         {/* Upload Window Status */}
-        {!activeWindow && (
+        {!windowLoading && !activeWindow && (
           <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
             <AlertCircle className="w-5 h-5 text-amber-500 mt-0.5 flex-shrink-0" />
             <div>
@@ -337,8 +337,8 @@ export default function NewClaimPage() {
                 value={driveUrl}
                 disabled={extracting}
                 onChange={(e) => setDriveUrl(e.target.value)}
-                placeholder="Or paste a Google Drive share link (Anyone with the link)..."
-                className="w-full border border-slate-300 rounded-lg pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                placeholder="Paste Google Drive link..."
+                className="w-full border border-input rounded-lg pl-9 pr-3 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-ring"
               />
             </div>
             <Button
@@ -401,7 +401,7 @@ export default function NewClaimPage() {
                 <div className="h-24 rounded-lg bg-gray-100 animate-pulse" />
               ) : (
                 <div
-                  className={`grid grid-cols-3 sm:grid-cols-4 gap-2 p-1.5 rounded-xl ${
+                  className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 p-1.5 rounded-xl ${
                     needsVerify('category') ? 'bg-amber-50 ring-1 ring-amber-300' : ''
                   }`}
                 >
@@ -410,8 +410,8 @@ export default function NewClaimPage() {
                       key={value}
                       className={`flex flex-col items-center p-3 rounded-lg border-2 cursor-pointer transition-all text-center ${
                         watch('category') === value
-                          ? 'border-brand-500 bg-brand-50'
-                          : 'border-gray-200 bg-white hover:border-gray-300'
+                          ? 'border-[#14213d] bg-stone-100'
+                          : 'border-border bg-white hover:border-stone-300'
                       }`}
                     >
                       <input type="radio" value={value} {...register('category')} className="sr-only" />
@@ -441,8 +441,8 @@ export default function NewClaimPage() {
                     type="number"
                     step="0.01"
                     min="0"
-                    className={`w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 ${
-                      needsVerify('amount') ? 'border-amber-400 bg-amber-50/60' : 'border-gray-300'
+                    className={`w-full border rounded-lg px-3 py-2.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-ring ${
+                      needsVerify('amount') ? 'border-amber-400 bg-amber-50/60' : 'border-input'
                     }`}
                     placeholder="0.00"
                     {...register('amount', { valueAsNumber: true })}
@@ -465,8 +465,8 @@ export default function NewClaimPage() {
                   <input
                     id="claim-date"
                     type="date"
-                    className={`w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 ${
-                      needsVerify('date') ? 'border-amber-400 bg-amber-50/60' : 'border-gray-300'
+                    className={`w-full border rounded-lg px-3 py-2.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-ring ${
+                      needsVerify('date') ? 'border-amber-400 bg-amber-50/60' : 'border-input'
                     }`}
                     {...register('expenseDate')}
                   />
@@ -490,8 +490,8 @@ export default function NewClaimPage() {
                 <input
                   id="claim-description"
                   type="text"
-                  className={`w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 ${
-                    needsVerify('vendor') ? 'border-amber-400 bg-amber-50/60' : 'border-gray-300'
+                  className={`w-full border rounded-lg px-3 py-2.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-ring ${
+                    needsVerify('vendor') ? 'border-amber-400 bg-amber-50/60' : 'border-input'
                   }`}
                   placeholder="e.g. Uber to client office, Team lunch at Swiggy..."
                   {...register('description')}
@@ -508,7 +508,7 @@ export default function NewClaimPage() {
               <textarea
                 id="claim-remarks"
                 rows={2}
-                className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 resize-none"
+                className="w-full border border-input rounded-lg px-3 py-2.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none"
                 placeholder="Any additional notes..."
                 {...register('remarks')}
               />

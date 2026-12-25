@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import { z } from 'zod';
 import { Decimal } from '@prisma/client/runtime/library';
 import prisma from '../lib/prisma';
 import { authenticate, requireAdmin, AuthRequest } from '../middleware/auth';
@@ -6,6 +7,12 @@ import { sendPaymentEmail } from '../lib/notifications';
 
 const router = Router();
 router.use(authenticate);
+
+const processPaymentsSchema = z.object({
+  windowId: z.string().min(1),
+  employeeIds: z.array(z.string().min(1)).min(1).max(200),
+  paymentRef: z.string().max(100).optional(),
+});
 
 // GET /api/payments - List all payments (admin: all, employee: own)
 router.get('/', async (req: AuthRequest, res: Response) => {
@@ -20,6 +27,7 @@ router.get('/', async (req: AuthRequest, res: Response) => {
         paidBy: { select: { id: true, name: true } },
       },
       orderBy: { createdAt: 'desc' },
+      take: 200,
     });
 
     res.json(payments);
@@ -80,10 +88,15 @@ router.get('/summary', requireAdmin, async (req: AuthRequest, res: Response) => 
 // POST /api/payments/process - Admin: mark claims as paid and send notifications
 router.post('/process', requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
-    const { employeeIds, windowId, paymentRef } = req.body;
-
-    if (!windowId || !Array.isArray(employeeIds) || employeeIds.length === 0) {
-      res.status(400).json({ error: 'windowId and employeeIds required' });
+    const parsed = processPaymentsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid payment payload', details: parsed.error.errors });
+      return;
+    }
+    const { employeeIds, windowId, paymentRef } = parsed.data;
+    const window = await prisma.uploadWindow.findUnique({ where: { id: windowId }, select: { id: true, label: true } });
+    if (!window) {
+      res.status(404).json({ error: 'Upload window not found' });
       return;
     }
 
@@ -141,13 +154,12 @@ router.post('/process', requireAdmin, async (req: AuthRequest, res: Response) =>
 
       // Send email notification
       try {
-        const window = await prisma.uploadWindow.findUnique({ where: { id: windowId } });
         await sendPaymentEmail({
           to: employee.email,
           name: employee.name,
           amount: totalAmount,
           breakdown,
-          windowLabel: window?.label || 'Current Period',
+          windowLabel: window.label,
         });
         await prisma.payment.update({
           where: { id: payment.id },

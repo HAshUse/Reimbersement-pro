@@ -46,14 +46,14 @@ module.exports = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
-        // ReimbursePro brand colors
+        // ReimbursePro single accent — Ink Navy
         brand: {
-          50: '#f0f4ff',
-          100: '#e0eaff',
-          500: '#667eea',
-          600: '#5a67d8',
-          700: '#4c51bf',
-          900: '#3c366b',
+          50: '#f4f6f9',
+          100: '#e6eaf1',
+          500: '#14213d',
+          600: '#14213d',
+          700: '#1d2f56',
+          900: '#0f172a',
         },
       },
       borderRadius: {

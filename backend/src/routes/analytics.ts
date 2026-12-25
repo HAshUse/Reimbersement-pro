@@ -54,26 +54,17 @@ router.get('/monthly-trend', async (_req, res: Response) => {
     const sixMonthsAgo = new Date();
     sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
 
-    const claims = await prisma.claim.findMany({
-      where: {
-        createdAt: { gte: sixMonthsAgo },
-        status: { in: ['APPROVED', 'PAID'] },
-      },
-      select: { createdAt: true, amount: true, category: true },
-    });
+    const rows = await prisma.$queryRaw<Array<{ month: string; total: unknown }>>`
+      SELECT TO_CHAR(DATE_TRUNC('month', created_at), 'YYYY-MM') AS month,
+             COALESCE(SUM(amount), 0) AS total
+      FROM claims
+      WHERE created_at >= ${sixMonthsAgo}
+        AND status IN ('APPROVED', 'PAID')
+      GROUP BY 1
+      ORDER BY 1 ASC
+    `;
 
-    // Group by month
-    const monthlyData: Record<string, number> = {};
-    for (const claim of claims) {
-      const month = claim.createdAt.toISOString().substring(0, 7); // YYYY-MM
-      monthlyData[month] = (monthlyData[month] || 0) + Number(claim.amount);
-    }
-
-    const trend = Object.entries(monthlyData)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([month, total]) => ({ month, total }));
-
-    res.json(trend);
+    res.json(rows.map((r) => ({ month: r.month, total: Number(r.total) })));
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch monthly trend' });
   }

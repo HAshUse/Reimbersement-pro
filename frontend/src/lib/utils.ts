@@ -47,13 +47,13 @@ export const STATUS_CONFIG: Record<string, { label: string; color: string }> = {
 };
 
 export const CATEGORY_CONFIG: Record<string, { label: string; color: string }> = {
-  TRAVEL:        { label: 'Travel',        color: 'text-blue-700 bg-blue-50 border-blue-200' },
-  FOOD:          { label: 'Food',          color: 'text-orange-700 bg-orange-50 border-orange-200' },
-  STATIONERY:    { label: 'Stationery',    color: 'text-slate-700 bg-slate-100 border-slate-200' },
-  ELECTRONICS:   { label: 'Electronics',   color: 'text-indigo-700 bg-indigo-50 border-indigo-200' },
-  ACCOMMODATION: { label: 'Accommodation', color: 'text-teal-700 bg-teal-50 border-teal-200' },
-  MEDICAL:       { label: 'Medical',       color: 'text-rose-700 bg-rose-50 border-rose-200' },
-  OTHER:         { label: 'Other',         color: 'text-slate-700 bg-slate-50 border-slate-200' },
+  TRAVEL:        { label: 'Travel',        color: 'text-sky-800 bg-sky-50 border-sky-200/80' },
+  FOOD:          { label: 'Food',          color: 'text-amber-800 bg-amber-50 border-amber-200/80' },
+  STATIONERY:    { label: 'Stationery',    color: 'text-stone-700 bg-stone-100 border-stone-200' },
+  ELECTRONICS:   { label: 'Electronics',   color: 'text-stone-800 bg-stone-100 border-stone-300' },
+  ACCOMMODATION: { label: 'Accommodation', color: 'text-teal-800 bg-teal-50 border-teal-200/80' },
+  MEDICAL:       { label: 'Medical',       color: 'text-rose-800 bg-rose-50 border-rose-200/80' },
+  OTHER:         { label: 'Other',         color: 'text-stone-700 bg-stone-50 border-stone-200' },
 };
 
 export function downloadCsv(filename: string, headers: string[], rows: Array<Array<string | number>>) {

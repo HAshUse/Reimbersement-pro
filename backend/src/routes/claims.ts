@@ -38,8 +38,13 @@ function validateReceiptMetadata(
 const ALLOWED_STATUS_TRANSITIONS: Record<string, string[]> = {
   SUBMITTED: ['UNDER_REVIEW', 'APPROVED', 'REJECTED'],
   UNDER_REVIEW: ['APPROVED', 'REJECTED'],
-  APPROVED: ['PAID', 'REJECTED'],
+  APPROVED: ['REJECTED'],
 };
+
+const updateStatusSchema = z.object({
+  status: z.enum(['APPROVED', 'REJECTED', 'UNDER_REVIEW']),
+  adminNotes: z.string().max(1000).optional(),
+});
 
 const bulkApproveSchema = z.object({
   claimIds: z.array(z.string().min(1)).min(1).max(100),
@@ -274,14 +279,17 @@ router.post('/', async (req: AuthRequest, res: Response) => {
 router.patch('/:id/status', requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const { status, adminNotes } = req.body;
-
-    if (!['APPROVED', 'REJECTED', 'UNDER_REVIEW', 'PAID'].includes(status)) {
-      res.status(400).json({ error: 'Invalid status' });
+    const parsed = updateStatusSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid status payload', details: parsed.error.errors });
       return;
     }
+    const { status, adminNotes } = parsed.data;
 
-    const existing = await prisma.claim.findUnique({ where: { id }, select: { isFlagged: true, status: true } });
+    const existing = await prisma.claim.findUnique({
+      where: { id },
+      select: { id: true, employeeId: true, category: true, amount: true, isFlagged: true, status: true },
+    });
     if (!existing) {
       res.status(404).json({ error: 'Claim not found' });
       return;
@@ -290,19 +298,28 @@ router.patch('/:id/status', requireAdmin, async (req: AuthRequest, res: Response
       res.status(400).json({ error: `Cannot transition claim from ${existing.status} to ${status}` });
       return;
     }
-    if (status === 'APPROVED' && existing.isFlagged && !String(adminNotes || '').trim()) {
+    if (status === 'APPROVED' && existing.isFlagged && !adminNotes?.trim()) {
       res.status(400).json({ error: 'Admin note is required before approving an over-limit flagged claim.' });
       return;
     }
 
-    const claim = await prisma.claim.update({
-      where: { id },
+    // Guard on existing.status so concurrent admin/payment actions cannot overwrite each other
+    const updated = await prisma.claim.updateMany({
+      where: { id, status: existing.status },
       data: {
         status,
         adminNotes,
         reviewedById: req.user!.id,
         reviewedAt: new Date(),
       },
+    });
+    if (updated.count === 0) {
+      res.status(409).json({ error: 'Claim was modified by another request. Please refresh and try again.' });
+      return;
+    }
+
+    const claim = await prisma.claim.findUnique({
+      where: { id },
       include: {
         employee: { select: { id: true, name: true, email: true } },
       },
@@ -312,12 +329,12 @@ router.patch('/:id/status', requireAdmin, async (req: AuthRequest, res: Response
     const notifType = status === 'APPROVED' ? 'CLAIM_APPROVED' :
                       status === 'REJECTED' ? 'CLAIM_REJECTED' : null;
 
-    if (notifType) {
+    if (notifType && claim) {
       await prisma.notification.create({
         data: {
           userId: claim.employeeId,
           type: notifType as never,
-          title: status === 'APPROVED' ? 'Claim Approved ✅' : 'Claim Rejected ❌',
+          title: status === 'APPROVED' ? 'Claim Approved' : 'Claim Rejected',
           message: status === 'APPROVED'
             ? `Your ${claim.category} claim of ₹${claim.amount} has been approved.`
             : `Your ${claim.category} claim of ₹${claim.amount} was rejected. ${adminNotes ? `Reason: ${adminNotes}` : ''}`,
@@ -371,20 +388,54 @@ router.post('/transfer-drafts', authenticate, async (req: AuthRequest, res: Resp
       return;
     }
 
-    const result = await prisma.claim.updateMany({
-      where: {
-        employeeId: req.user!.id,
-        isDraftVault: true,
-        status: 'DRAFT',
-      },
-      data: {
-        isDraftVault: false,
-        status: 'SUBMITTED',
-        windowId: activeWindow.id,
-      },
+    const transferred = await prisma.$transaction(async (tx) => {
+      const drafts = await tx.claim.findMany({
+        where: { employeeId: req.user!.id, isDraftVault: true, status: 'DRAFT' },
+        orderBy: { createdAt: 'asc' },
+      });
+      if (drafts.length === 0) return 0;
+
+      const monthStart = new Date();
+      monthStart.setDate(1);
+      monthStart.setHours(0, 0, 0, 0);
+
+      const [limits, monthlyByCat] = await Promise.all([
+        tx.spendingLimit.findMany({ distinct: ['category'], orderBy: { createdAt: 'desc' } }),
+        tx.claim.groupBy({
+          by: ['category'],
+          where: {
+            employeeId: req.user!.id,
+            createdAt: { gte: monthStart },
+            status: { notIn: ['REJECTED', 'DRAFT'] },
+          },
+          _sum: { amount: true },
+        }),
+      ]);
+      const limitByCategory = new Map<string, number>(
+        limits.map((l) => [l.category, Number(l.monthlyLimit)])
+      );
+      const runningTotals = new Map<string, number>(
+        monthlyByCat.map((m) => [m.category, Number(m._sum.amount || 0)])
+      );
+
+      for (const draft of drafts) {
+        const cap = limitByCategory.get(draft.category);
+        const nextTotal = (runningTotals.get(draft.category) || 0) + Number(draft.amount);
+        runningTotals.set(draft.category, nextTotal);
+        await tx.claim.update({
+          where: { id: draft.id },
+          data: {
+            isDraftVault: false,
+            status: 'SUBMITTED',
+            windowId: activeWindow.id,
+            isFlagged: cap !== undefined ? nextTotal > cap : false,
+          },
+        });
+      }
+      return drafts.length;
     });
 
-    res.json({ transferred: result.count, windowId: activeWindow.id });
+    res.json({ transferred, windowId: activeWindow.id });
   } catch (error) {
     res.status(500).json({ error: 'Failed to transfer drafts' });
   }
@@ -417,7 +468,7 @@ router.post('/batch', async (req: AuthRequest, res: Response) => {
     monthStart.setHours(0, 0, 0, 0);
 
     const [limits, monthlyByCat] = await Promise.all([
-      prisma.spendingLimit.findMany({ orderBy: { createdAt: 'desc' } }),
+      prisma.spendingLimit.findMany({ distinct: ['category'], orderBy: { createdAt: 'desc' } }),
       prisma.claim.groupBy({
         by: ['category'],
         where: {

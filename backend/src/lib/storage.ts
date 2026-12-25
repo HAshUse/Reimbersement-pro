@@ -207,6 +207,7 @@ async function uploadToS3(s3: S3Config, key: string, buffer: Buffer, mimeType: S
       Authorization: `AWS4-HMAC-SHA256 Credential=${s3.accessKey}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
     },
     body: new Uint8Array(buffer),
+    signal: AbortSignal.timeout(20000),
   });
   if (!res.ok) {
     throw new Error(`Object storage upload failed with status ${res.status}`);

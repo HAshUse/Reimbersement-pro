@@ -290,7 +290,7 @@ export default function BatchUploadPage() {
     switch (row.status) {
       case 'reading':
         return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-sky-50 text-sky-800 border border-sky-200/80">
             <Loader2 className="w-3 h-3 animate-spin" /> Reading
           </span>
         );
@@ -403,7 +403,7 @@ export default function BatchUploadPage() {
               </div>
               <div>
                 <span className="text-gray-500">Needs Review: </span>
-                <span className={`font-bold ${needsReviewCount > 0 ? 'text-amber-600' : 'text-green-600'}`}>
+                <span className={`font-bold ${needsReviewCount > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
                   {needsReviewCount}
                 </span>
               </div>
@@ -452,7 +452,7 @@ export default function BatchUploadPage() {
                           title="Preview receipt"
                           aria-label={`Preview ${row.file.name}`}
                           onClick={() => setPreviewRow(row)}
-                          className="w-10 h-10 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center overflow-hidden hover:ring-2 hover:ring-blue-500"
+                          className="w-10 h-10 rounded-lg border border-border bg-stone-50 flex items-center justify-center overflow-hidden hover:ring-2 hover:ring-ring"
                         >
                           {isPdf ? (
                             <FileText className="w-4 h-4 text-red-600" />
@@ -571,7 +571,7 @@ export default function BatchUploadPage() {
                               title="Retry extraction"
                               aria-label="Retry extraction"
                               onClick={() => retryRow(row)}
-                              className="p-2 rounded-lg text-blue-600 hover:bg-blue-50"
+                              className="p-2 rounded-lg text-[#14213d] hover:bg-stone-100"
                             >
                               <RotateCcw className="w-4 h-4" />
                             </button>
@@ -626,7 +626,7 @@ export default function BatchUploadPage() {
                     <div className="flex items-center gap-1.5">
                       {statusChip(row)}
                       {row.status === 'failed' && (
-                        <button type="button" onClick={() => retryRow(row)} className="p-1.5 text-brand-600">
+                        <button type="button" onClick={() => retryRow(row)} className="p-1.5 text-[#14213d] hover:bg-stone-100 rounded-md">
                           <RotateCcw className="w-4 h-4" />
                         </button>
                       )}

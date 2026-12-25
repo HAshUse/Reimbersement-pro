@@ -77,7 +77,11 @@
 .window-closed { @apply bg-rose-50/80 border border-rose-200 text-rose-900; }
 
 .stat-card {
-  @apply rounded-xl border border-border bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-colors hover:border-stone-300;
+  @apply rounded-xl border border-border bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors hover:border-stone-300;
+}
+
+.skeleton {
+  @apply bg-stone-200/70 rounded animate-pulse;
 }
 
 .gradient-brand {
