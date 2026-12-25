@@ -19,6 +19,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
   const [formError, setFormError] = useState<string | null>(null);
+  const [wakingUp, setWakingUp] = useState(false);
   const [pendingAction, setPendingAction] = useState<'credentials' | 'google' | null>(null);
 
   const isBusy = pendingAction !== null;
@@ -61,21 +62,33 @@ export default function LoginPage() {
     }
 
     setFieldErrors({});
+    setWakingUp(false);
     setPendingAction('credentials');
-    const res = await signIn('credentials', {
-      email: trimmedEmail,
-      password,
-      redirect: false,
-    });
+    const wakeTimer = setTimeout(() => setWakingUp(true), 3000);
+    try {
+      const res = await signIn('credentials', {
+        email: trimmedEmail,
+        password,
+        redirect: false,
+      });
 
-    if (!res || res.error) {
-      setFormError('Invalid email or password, or your account is deactivated.');
-      setPendingAction(null);
-      return;
+      if (!res || res.error) {
+        const isServerWaking = (res as { code?: string } | undefined)?.code === 'server_waking';
+        setFormError(
+          isServerWaking
+            ? 'The server is still waking up. Please wait a few seconds and try again.'
+            : 'Invalid email or password, or your account is deactivated.'
+        );
+        setWakingUp(false);
+        setPendingAction(null);
+        return;
+      }
+
+      // Reload through /login so middleware redirects to the role's dashboard with a fresh session cookie
+      window.location.assign('/login');
+    } finally {
+      clearTimeout(wakeTimer);
     }
-
-    // Reload through /login so middleware redirects to the role's dashboard with a fresh session cookie
-    window.location.assign('/login');
   };
 
   const handleGoogleLogin = () => {
@@ -111,6 +124,17 @@ export default function LoginPage() {
         <p className="text-sm text-stone-600 mt-1.5 mb-6 leading-relaxed">
           Use your work email and password, or continue with Google.
         </p>
+
+        {wakingUp && pendingAction === 'credentials' && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mb-5 flex items-center gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-900"
+          >
+            <Loader2 className="w-4 h-4 text-amber-700 animate-spin flex-shrink-0" aria-hidden="true" />
+            <span>Please wait, the server is waking up...</span>
+          </div>
+        )}
 
         {formError && (
           <div
@@ -209,7 +233,7 @@ export default function LoginPage() {
             {pendingAction === 'credentials' ? (
               <>
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" aria-hidden="true" />
-                Signing in...
+                {wakingUp ? 'Servers are waking up...' : 'Signing in...'}
               </>
             ) : (
               'Sign in'

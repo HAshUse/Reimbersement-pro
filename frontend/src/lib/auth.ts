@@ -1,6 +1,10 @@
-import NextAuth from 'next-auth';
+import NextAuth, { CredentialsSignin } from 'next-auth';
 import Google from 'next-auth/providers/google';
 import Credentials from 'next-auth/providers/credentials';
+
+class ServerWakingError extends CredentialsSignin {
+  code = 'server_waking';
+}
 
 async function exchangeGoogleUser(profile: {
   sub?: string | null;
@@ -58,6 +62,9 @@ const emailPasswordProvider = Credentials({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
       });
+      if (res.status >= 500) {
+        throw new ServerWakingError();
+      }
       if (!res.ok) return null;
       const { user, accessToken } = await res.json();
       return {
@@ -69,8 +76,9 @@ const emailPasswordProvider = Credentials({
         accessToken,
       } as any;
     } catch (error) {
+      if (error instanceof ServerWakingError) throw error;
       console.error('Login failed:', error);
-      return null;
+      throw new ServerWakingError();
     }
   },
 });
