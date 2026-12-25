@@ -74,12 +74,18 @@ export default function LoginPage() {
 
       if (!res || res.error) {
         const errorCode = (res as { code?: string } | undefined)?.code;
+        const attemptsMatch = errorCode?.match(/^invalid_credentials_(\d+)$/);
+        const attemptsLeft = attemptsMatch ? Number(attemptsMatch[1]) : null;
         setFormError(
           errorCode === 'rate_limited'
             ? 'Too many failed attempts. Please wait 15 minutes before trying again.'
             : errorCode === 'server_waking'
               ? 'The server is still waking up. Please wait a few seconds and try again.'
-              : 'Invalid email or password, or your account is deactivated.'
+              : attemptsLeft === 0
+                ? 'Invalid email or password. No attempts left — please wait 15 minutes before trying again.'
+                : attemptsLeft !== null
+                  ? `Invalid email or password. ${attemptsLeft} attempt${attemptsLeft === 1 ? '' : 's'} left before temporary lockout.`
+                  : 'Invalid email or password, or your account is deactivated.'
         );
         setWakingUp(false);
         setPendingAction(null);

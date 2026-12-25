@@ -10,6 +10,13 @@ class RateLimitedError extends CredentialsSignin {
   code = 'rate_limited';
 }
 
+class InvalidCredentialsError extends CredentialsSignin {
+  constructor(attemptsLeft: number) {
+    super();
+    this.code = `invalid_credentials_${attemptsLeft}`;
+  }
+}
+
 async function exchangeGoogleUser(profile: {
   sub?: string | null;
   email?: string | null;
@@ -72,7 +79,15 @@ const emailPasswordProvider = Credentials({
       if (res.status >= 500) {
         throw new ServerWakingError();
       }
-      if (!res.ok) return null;
+      if (!res.ok) {
+        if (res.status === 401) {
+          const errData = await res.json().catch(() => null);
+          if (typeof errData?.attemptsLeft === 'number') {
+            throw new InvalidCredentialsError(errData.attemptsLeft);
+          }
+        }
+        return null;
+      }
       const { user, accessToken } = await res.json();
       return {
         id: user.id,
@@ -83,7 +98,13 @@ const emailPasswordProvider = Credentials({
         accessToken,
       } as any;
     } catch (error) {
-      if (error instanceof ServerWakingError || error instanceof RateLimitedError) throw error;
+      if (
+        error instanceof ServerWakingError ||
+        error instanceof RateLimitedError ||
+        error instanceof InvalidCredentialsError
+      ) {
+        throw error;
+      }
       console.error('Login failed:', error);
       throw new ServerWakingError();
     }

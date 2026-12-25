@@ -84,7 +84,12 @@ router.post('/login', loginLimiter, async (req, res: Response) => {
     const passwordMatches = await verifyPassword(password, hashToCheck);
 
     if (!user || !user.passwordHash || !passwordMatches) {
-      res.status(401).json({ error: 'Invalid email or password' });
+      const remaining = Number(res.getHeader('RateLimit-Remaining'));
+      const attemptsLeft = Number.isFinite(remaining) ? Math.max(0, remaining) : undefined;
+      res.status(401).json({
+        error: 'Invalid email or password',
+        ...(attemptsLeft !== undefined ? { attemptsLeft } : {}),
+      });
       return;
     }
 

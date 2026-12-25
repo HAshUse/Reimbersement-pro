@@ -68,6 +68,11 @@ async function runSecurityTests() {
         body: JSON.stringify({ email: 'spam@example.com', password: '' }),
       });
       assert.strictEqual(attempt.status, 400, `Expected attempt ${i + 1} to not be rate-limited yet`);
+      assert.strictEqual(
+        Number(attempt.headers.get('ratelimit-remaining')),
+        4 - i,
+        `Expected ${4 - i} attempts remaining after attempt ${i + 1}`
+      );
     }
     const blockedEmail = await fetch(`${base}/api/auth/login`, {
       method: 'POST',
