@@ -2,7 +2,6 @@ import type { Metadata, Viewport } from 'next';
 import { IBM_Plex_Sans } from 'next/font/google';
 import './globals.css';
 import { Providers } from '@/components/shared/Providers';
-import { auth } from '@/lib/auth';
 
 const ibmPlexSans = IBM_Plex_Sans({
   subsets: ['latin'],
@@ -26,12 +25,11 @@ export const metadata: Metadata = {
   other: { 'mobile-web-app-capable': 'yes' },
 };
 
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const session = await auth();
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={`${ibmPlexSans.variable} font-sans antialiased`}>
-        <Providers session={session}>{children}</Providers>
+        <Providers>{children}</Providers>
       </body>
     </html>
   );

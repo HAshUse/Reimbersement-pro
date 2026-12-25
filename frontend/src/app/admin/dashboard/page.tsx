@@ -18,7 +18,6 @@ import {
   Radio,
   X,
 } from 'lucide-react';
-import { AppShell } from '@/components/shared/AppShell';
 import { CategoryBadge, StatusBadge } from '@/components/shared/Badges';
 import { ReceiptPreview } from '@/components/claims/ReceiptPreview';
 import { api, type Claim } from '@/lib/api';
@@ -215,8 +214,7 @@ export default function AdminDashboard() {
   };
 
   return (
-    <AppShell>
-      <div className="space-y-6 animate-fade-in">
+    <div className="space-y-6 animate-fade-in">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-2xl font-semibold text-stone-900 tracking-tight">Finance Admin Overview</h1>
@@ -650,6 +648,5 @@ export default function AdminDashboard() {
           </div>
         )}
       </div>
-    </AppShell>
   );
 }

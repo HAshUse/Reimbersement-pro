@@ -2,7 +2,6 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
-import { AppShell } from '@/components/shared/AppShell';
 import { api } from '@/lib/api';
 import { formatDate } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -60,8 +59,7 @@ export default function WindowsPage() {
   const nextWeek = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
   return (
-    <AppShell>
-      <div className="max-w-3xl mx-auto space-y-6 animate-fade-in">
+    <div className="max-w-3xl mx-auto space-y-6 animate-fade-in">
         <div>
           <h1 className="text-2xl font-semibold text-stone-900 tracking-tight">Upload Windows</h1>
           <p className="text-sm text-stone-500 mt-1">Control when employees can submit expense claims.</p>
@@ -198,6 +196,5 @@ export default function WindowsPage() {
           </div>
         </div>
       </div>
-    </AppShell>
   );
 }

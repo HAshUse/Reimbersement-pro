@@ -3,7 +3,6 @@
 import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Save } from 'lucide-react';
-import { AppShell } from '@/components/shared/AppShell';
 import { CategoryBadge } from '@/components/shared/Badges';
 import { api } from '@/lib/api';
 import { CATEGORY_CONFIG, formatCurrency } from '@/lib/utils';
@@ -47,8 +46,7 @@ export default function SpendingLimitsPage() {
   });
 
   return (
-    <AppShell>
-      <div className="max-w-3xl mx-auto space-y-6 animate-fade-in">
+    <div className="max-w-3xl mx-auto space-y-6 animate-fade-in">
         <div>
           <h1 className="text-2xl font-semibold text-stone-900 tracking-tight">Spending Limits</h1>
           <p className="text-sm text-stone-500 mt-1">
@@ -102,6 +100,5 @@ export default function SpendingLimitsPage() {
           )}
         </div>
       </div>
-    </AppShell>
   );
 }

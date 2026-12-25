@@ -18,7 +18,6 @@ import {
   ArrowRight,
   ClipboardList,
 } from 'lucide-react';
-import { AppShell } from '@/components/shared/AppShell';
 import { CategoryBadge, StatusBadge } from '@/components/shared/Badges';
 import { api, type Claim, type UploadWindow } from '@/lib/api';
 import { downloadCsv, formatCurrency, formatDate, getWindowCountdown } from '@/lib/utils';
@@ -113,11 +112,6 @@ export default function EmployeeDashboard() {
     queryFn: () => api.getClaims({ isDraft: 'true' }),
   });
 
-  const { data: notifs } = useQuery({
-    queryKey: ['notifications'],
-    queryFn: () => api.getNotifications(),
-  });
-
   const stats = [
     { label: 'Submitted', amount: summary?.submitted || 0, icon: TrendingUp },
     { label: 'Under Review', amount: summary?.pending || 0, icon: Clock },
@@ -145,8 +139,7 @@ export default function EmployeeDashboard() {
   };
 
   return (
-    <AppShell unreadCount={notifs?.unreadCount}>
-      <div className="space-y-6 animate-fade-in">
+    <div className="space-y-6 animate-fade-in">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-semibold text-stone-900 tracking-tight">
@@ -328,6 +321,5 @@ export default function EmployeeDashboard() {
           )}
         </div>
       </div>
-    </AppShell>
   );
 }

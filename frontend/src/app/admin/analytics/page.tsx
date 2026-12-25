@@ -1,7 +1,6 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { AppShell } from '@/components/shared/AppShell';
 import { api } from '@/lib/api';
 import { formatCurrency, CATEGORY_CONFIG } from '@/lib/utils';
 import {
@@ -38,8 +37,7 @@ export default function AnalyticsPage() {
   };
 
   return (
-    <AppShell>
-      <div className="space-y-6 animate-fade-in">
+    <div className="space-y-6 animate-fade-in">
         <div>
           <h1 className="text-2xl font-semibold text-stone-900 tracking-tight">Analytics</h1>
           <p className="text-sm text-stone-500 mt-1">Spending insights and expense trends.</p>
@@ -185,6 +183,5 @@ export default function AnalyticsPage() {
           )}
         </div>
       </div>
-    </AppShell>
   );
 }

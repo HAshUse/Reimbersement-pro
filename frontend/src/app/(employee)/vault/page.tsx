@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { Archive, Check, Pencil, Plus, Trash2, X, Zap } from 'lucide-react';
-import { AppShell } from '@/components/shared/AppShell';
 import { CategoryBadge } from '@/components/shared/Badges';
 import { api, type Claim } from '@/lib/api';
 import { CATEGORY_CONFIG, formatCurrency, formatDate } from '@/lib/utils';
@@ -75,8 +74,7 @@ export default function VaultPage() {
   };
 
   return (
-    <AppShell>
-      <div className="max-w-3xl mx-auto space-y-6 animate-fade-in">
+    <div className="max-w-3xl mx-auto space-y-6 animate-fade-in">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-2xl font-semibold text-stone-900 tracking-tight">Draft Vault</h1>
@@ -231,6 +229,5 @@ export default function VaultPage() {
           </div>
         )}
       </div>
-    </AppShell>
   );
 }

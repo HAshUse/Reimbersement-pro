@@ -6,7 +6,6 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
-import { AppShell } from '@/components/shared/AppShell';
 import { api, type ReceiptExtraction } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { CATEGORY_CONFIG } from '@/lib/utils';
@@ -231,21 +230,18 @@ export default function NewClaimPage() {
 
   if (success) {
     return (
-      <AppShell>
-        <div className="max-w-lg mx-auto text-center py-16">
-          <CheckCircle className="w-16 h-16 text-emerald-600 mx-auto mb-4" aria-hidden="true" />
-          <h2 className="text-2xl font-bold text-gray-900">
-            {isDraftMode ? 'Saved to Vault!' : 'Claim Submitted!'}
-          </h2>
-          <p className="text-gray-500 mt-2">Redirecting to dashboard...</p>
-        </div>
-      </AppShell>
+      <div className="max-w-lg mx-auto text-center py-16">
+        <CheckCircle className="w-16 h-16 text-emerald-600 mx-auto mb-4" aria-hidden="true" />
+        <h2 className="text-2xl font-bold text-gray-900">
+          {isDraftMode ? 'Saved to Vault!' : 'Claim Submitted!'}
+        </h2>
+        <p className="text-gray-500 mt-2">Redirecting to dashboard...</p>
+      </div>
     );
   }
 
   return (
-    <AppShell>
-      <div className="max-w-5xl mx-auto space-y-6 animate-fade-in">
+    <div className="max-w-5xl mx-auto space-y-6 animate-fade-in">
         <div>
           <h1 className="text-2xl font-semibold text-stone-900 tracking-tight">New Expense Claim</h1>
           <p className="text-sm text-stone-500 mt-1">Upload a receipt first — we&apos;ll extract the details for you to verify.</p>
@@ -548,6 +544,5 @@ export default function NewClaimPage() {
           </form>
         </div>
       </div>
-    </AppShell>
   );
 }

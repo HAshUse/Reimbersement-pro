@@ -1,7 +1,6 @@
 'use client';
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { AppShell } from '@/components/shared/AppShell';
 import { api } from '@/lib/api';
 import { formatDate } from '@/lib/utils';
 import { Shield, ShieldCheck, User as UserIcon, UserCheck, UserX } from 'lucide-react';
@@ -29,8 +28,7 @@ export default function UsersPage() {
   });
 
   return (
-    <AppShell>
-      <div className="max-w-4xl mx-auto space-y-6 animate-fade-in">
+    <div className="max-w-4xl mx-auto space-y-6 animate-fade-in">
         <div>
           <h1 className="text-2xl font-semibold text-stone-900 tracking-tight">User Management</h1>
           <p className="text-sm text-stone-500 mt-1">Manage employee roles and account access.</p>
@@ -180,6 +178,5 @@ export default function UsersPage() {
           </div>
         </div>
       </div>
-    </AppShell>
   );
 }

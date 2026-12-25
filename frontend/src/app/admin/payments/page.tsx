@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { AppShell } from '@/components/shared/AppShell';
 import { api } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -58,8 +57,7 @@ export default function PaymentsPage() {
   };
 
   return (
-    <AppShell>
-      <div className="max-w-4xl mx-auto space-y-6 animate-fade-in">
+    <div className="max-w-4xl mx-auto space-y-6 animate-fade-in">
         <div>
           <h1 className="text-2xl font-semibold text-stone-900 tracking-tight">Payment Processing</h1>
           <p className="text-sm text-stone-500 mt-1">Review approved employee totals, generate vouchers, and mark payouts as paid.</p>
@@ -239,6 +237,5 @@ export default function PaymentsPage() {
           </div>
         )}
       </div>
-    </AppShell>
   );
 }

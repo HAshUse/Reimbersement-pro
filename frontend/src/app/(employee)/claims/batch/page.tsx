@@ -3,7 +3,6 @@
 import { useState, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
-import { AppShell } from '@/components/shared/AppShell';
 import { api, type CreateClaimInput, type ReceiptExtraction } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/use-toast';
@@ -304,8 +303,7 @@ export default function BatchUploadPage() {
   };
 
   return (
-    <AppShell>
-      <div className="max-w-7xl mx-auto space-y-6 animate-fade-in">
+    <div className="max-w-7xl mx-auto space-y-6 animate-fade-in">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Batch Upload</h1>
           <p className="text-gray-500 mt-1">
@@ -755,6 +753,5 @@ export default function BatchUploadPage() {
           </div>
         )}
       </div>
-    </AppShell>
   );
 }
