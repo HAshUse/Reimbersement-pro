@@ -40,6 +40,11 @@ export default function LoginPage() {
     }
   }, []);
 
+  useEffect(() => {
+    const apiUrl = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001').replace(/\/+$/, '');
+    fetch(`${apiUrl}/health`, { method: 'GET' }).catch(() => {});
+  }, []);
+
   const handleCredentialsSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setFormError(null);
@@ -81,11 +86,13 @@ export default function LoginPage() {
             ? 'Too many failed attempts. Please wait 15 minutes before trying again.'
             : errorCode === 'server_waking'
               ? 'The server is still waking up. Please wait a few seconds and try again.'
-              : attemptsLeft === 0
-                ? 'Invalid email or password. No attempts left — please wait 15 minutes before trying again.'
-                : attemptsLeft !== null
-                  ? `Invalid email or password. ${attemptsLeft} attempt${attemptsLeft === 1 ? '' : 's'} left before temporary lockout.`
-                  : 'Invalid email or password, or your account is deactivated.'
+              : errorCode === 'server_error'
+                ? 'Server error while signing in. Please check the backend logs.'
+                : attemptsLeft === 0
+                  ? 'Invalid email or password. No attempts left — please wait 15 minutes before trying again.'
+                  : attemptsLeft !== null
+                    ? `Invalid email or password. ${attemptsLeft} attempt${attemptsLeft === 1 ? '' : 's'} left before temporary lockout.`
+                    : 'Invalid email or password, or your account is deactivated.'
         );
         setWakingUp(false);
         setPendingAction(null);

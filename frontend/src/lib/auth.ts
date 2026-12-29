@@ -6,6 +6,10 @@ class ServerWakingError extends CredentialsSignin {
   code = 'server_waking';
 }
 
+class ServerError extends CredentialsSignin {
+  code = 'server_error';
+}
+
 class RateLimitedError extends CredentialsSignin {
   code = 'rate_limited';
 }
@@ -67,17 +71,27 @@ const emailPasswordProvider = Credentials({
     if (!email || !password) return null;
 
     try {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
-      const res = await fetch(`${apiUrl}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      });
+      const apiUrl = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001').replace(/\/+$/, '');
+      let res: Response | null = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        res = await fetch(`${apiUrl}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        });
+        if (res.status !== 502 && res.status !== 503 && res.status !== 504) break;
+        if (attempt < 2) await new Promise((r) => setTimeout(r, 2000));
+      }
+      if (!res || res.status === 502 || res.status === 503 || res.status === 504) {
+        console.error('Login backend unavailable:', res?.status, res?.headers.get('x-render-routing'));
+        throw new ServerWakingError();
+      }
       if (res.status === 429) {
         throw new RateLimitedError();
       }
       if (res.status >= 500) {
-        throw new ServerWakingError();
+        console.error('Login backend error:', res.status);
+        throw new ServerError();
       }
       if (!res.ok) {
         if (res.status === 401) {
@@ -100,6 +114,7 @@ const emailPasswordProvider = Credentials({
     } catch (error) {
       if (
         error instanceof ServerWakingError ||
+        error instanceof ServerError ||
         error instanceof RateLimitedError ||
         error instanceof InvalidCredentialsError
       ) {
