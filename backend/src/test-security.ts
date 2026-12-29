@@ -10,6 +10,13 @@ async function runSecurityTests() {
   app.use(express.json());
   app.use('/api/auth', authRoutes);
   app.use('/api/claims', claimsRoutes);
+  app.use((err: Error & { type?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    if (err.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Invalid JSON body' });
+      return;
+    }
+    res.status(500).json({ error: 'Internal server error' });
+  });
 
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, resolve));
@@ -94,6 +101,14 @@ async function runSecurityTests() {
       body: JSON.stringify({ refreshToken: { nested: true } }),
     });
     assert.strictEqual(badRefresh.status, 400, 'Expected 400 for non-string refreshToken');
+
+    // 9. Malformed JSON returns 400 instead of 500
+    const badJson = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{invalid-json',
+    });
+    assert.strictEqual(badJson.status, 400, 'Expected 400 for malformed JSON body');
 
     console.log('✅ DB-free security unit tests passed.');
   } finally {

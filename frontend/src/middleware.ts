@@ -8,6 +8,7 @@ export default auth((req) => {
 
   if (
     pathname.startsWith('/api/auth') ||
+    pathname.startsWith('/api/backend') ||
     pathname.startsWith('/_next') ||
     pathname === '/favicon.ico' ||
     pathname === '/manifest.json'

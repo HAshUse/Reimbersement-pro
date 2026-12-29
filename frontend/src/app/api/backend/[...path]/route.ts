@@ -32,12 +32,30 @@ async function proxy(req: NextRequest, { params }: { params: { path: string[] } 
   const hasBody = !['GET', 'HEAD'].includes(req.method);
   const body = hasBody ? await req.arrayBuffer() : undefined;
 
-  const backendRes = await fetch(targetUrl, {
-    method: req.method,
-    headers,
-    body,
-    cache: 'no-store',
-  });
+  let backendRes: Response;
+  try {
+    backendRes = await fetch(targetUrl, {
+      method: req.method,
+      headers,
+      body,
+      cache: 'no-store',
+    });
+    if (backendRes.status === 502 || backendRes.status === 503 || backendRes.status === 504) {
+      await new Promise((r) => setTimeout(r, 2000));
+      backendRes = await fetch(targetUrl, {
+        method: req.method,
+        headers,
+        body,
+        cache: 'no-store',
+      });
+    }
+  } catch (error) {
+    console.error('[Backend proxy] Upstream request failed:', error);
+    return NextResponse.json(
+      { error: 'Backend is temporarily unavailable. Please try again.' },
+      { status: 502 }
+    );
+  }
 
   const resHeaders = new Headers();
   const resType = backendRes.headers.get('content-type');
